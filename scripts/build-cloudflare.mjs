@@ -1,11 +1,12 @@
 import { cp, lstat, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const outputDir = path.join(root, 'dist');
 const limit = 25 * 1024 * 1024;
-const excluded = new Set(['.git', '.github', '.gitignore', 'tests', 'review', 'docs', 'scripts', 'node_modules', 'dist', 'package.json', 'package-lock.json', 'wrangler.jsonc', 'cloudflare-releases.json', 'README.md']);
+const excluded = new Set(['.git', '.github', '.gitignore', 'tests', 'review', 'docs', 'scripts', 'node_modules', 'dist', 'package.json', 'package-lock.json', 'wrangler.jsonc', 'cloudflare-releases.json', 'README.md', 'pack7']);
 const releasePathPattern = /^\.\/releases\/[A-Za-z0-9._-]+\/$/;
 const pmtilePattern = /^forecast-h(?:12|24|36|48)\.pmtiles$/;
 
@@ -117,6 +118,48 @@ async function mapDirectories(directory) {
   return Promise.all(entries.filter(x => x.isDirectory()).map(async x => [x.name, await readdir(path.join(directory, x.name))]));
 }
 
+async function bundleScoreCache(sourceDir, destinationDir, manifest) {
+  const staging = path.join(sourceDir,'pack7','staging-manifest.json');
+  const hasStaging = await exists(staging);
+  if (!manifest.pack7 && !hasStaging) return;
+  const s = hasStaging ? JSON.parse(await readFile(staging,'utf8')) : null;
+  const h = manifest.pack7 || s;
+  if (!/^[A-Za-z0-9_-]+$/.test(manifest.release_id) ||
+      h?.path !== `./pack7/${manifest.release_id}/cache.json` || !/^[a-f0-9]{64}$/.test(h.sha256) ||
+      (s && (h.path !== s.path || h.sha256 !== s.sha256))) {
+    throw new Error('Pack 7 cache header must match the bundled release');
+  }
+  const source = path.join(sourceDir,h.path);
+  const sourceStat = await lstat(source);
+  if (!sourceStat.isFile() || sourceStat.size > 24*1024*1024) throw new Error('Pack 7 cache exceeds the static asset contract');
+  const bytes = await readFile(source);
+  const cache = JSON.parse(bytes);
+  if (createHash('sha256').update(bytes).digest('hex') !== h.sha256 || cache?.publicOptIn !== true ||
+      cache?.schema !== 'fire-eye/pack7-cache-v2' || cache.releaseId !== manifest.release_id) {
+    throw new Error('Pack 7 cache must be an approved, verified release asset');
+  }
+  const dst = path.join(destinationDir,h.path);
+  await mkdir(path.dirname(dst),{recursive:true});
+  await writeFile(dst,bytes);
+  if (s) await writeFile(path.join(destinationDir,'pack7','staging-manifest.json'),JSON.stringify(h)+'\n');
+}
+
+async function bundlePreviewCache(sourceDir,destinationDir,manifest){
+  const h=manifest.scenario_preview;
+  if(!h)return;
+  if(!/^[A-Za-z0-9_-]+$/.test(manifest.release_id)||h.path!==`./pack7/${manifest.release_id}/preview.json`||
+     !/^[a-f0-9]{64}$/.test(h.sha256||''))throw new Error('Preview input header must match the bundled release');
+  const source=path.join(sourceDir,h.path),meta=await lstat(source);
+  if(!meta.isFile()||meta.size>24*1024*1024)throw new Error('Preview inputs exceed the static asset contract');
+  const bytes=await readFile(source),cache=JSON.parse(bytes);
+  if(createHash('sha256').update(bytes).digest('hex')!==h.sha256||cache.publicOptIn!==true||
+     cache.schema!=='fire-eye/scenario-preview-v1'||cache.releaseId!==manifest.release_id)
+    throw new Error('Preview inputs must be an approved, verified release asset');
+  const target=path.join(destinationDir,h.path);
+  await mkdir(path.dirname(target),{recursive:true});
+  await writeFile(target,bytes);
+}
+
 export async function build(sourceDir = root, destinationDir = outputDir) {
   await rm(destinationDir, { recursive: true, force: true });
   await mkdir(destinationDir, { recursive: true });
@@ -132,6 +175,8 @@ export async function build(sourceDir = root, destinationDir = outputDir) {
   const mapping=releases.releases[manifest.release_id];
   for(const run of manifest.runs){const record=mapping?.files?.[run.path];if(!record||record.sha256!==run.sha256||record.bytes!==run.bytes)throw Error('Pinned tile metadata differs from the bundled manifest: '+run.path);}
   const { bootstrap, redirects } = redirectsFor(manifest, releases.releases);
+  await bundleScoreCache(sourceDir,destinationDir,manifest);
+  await bundlePreviewCache(sourceDir,destinationDir,manifest);
   // Keep bundled overview/value URLs local for offline fallback; only large tiles redirect.
   await writeFile(path.join(destinationDir, '_redirects'), [
     '# Forecast archives are pinned to the manifest release; ordinary files remain bundled.',

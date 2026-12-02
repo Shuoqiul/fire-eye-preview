@@ -19,16 +19,16 @@
   if(!cache.has(row.asset.sha256)){const data=await json(row.asset.url,row.asset);if(data.type!=='FeatureCollection'||!Array.isArray(data.features)||data.metadata.target_time_utc!==target||data.metadata.observed_at!==row.snapshot_time_utc)throw Error('Snapshot time mismatch');cache.set(row.asset.sha256,data);while(cache.size>4)cache.delete(cache.keys().next().value);}
   return cache.get(row.asset.sha256);
  }
- const panel=el('section','','panel fire-summary');panel.id='fire-summary';panel.setAttribute('aria-label','Fire summaries');const toggle=el('button','Summaries ⌄','summary-toggle');toggle.id='summary-toggle';const body=el('div','','summary-body');body.id='summary-body';body.hidden=mobile;toggle.setAttribute('aria-expanded',String(!mobile));panel.append(toggle,body);document.body.append(panel);panel.classList.toggle('compact',mobile);
- const summaryOpen=el('button','Summaries','wide-button');summaryOpen.id='summaries-open';document.querySelector('.map-actions').after(summaryOpen);summaryOpen.onclick=()=>setSummary(matchMedia('(max-width:900px), (max-height:500px) and (pointer:coarse)').matches?body.hidden:true);toggle.onclick=()=>setSummary(body.hidden);
- function summaryLayout(){const inline=matchMedia('(max-width:900px), (max-height:500px) and (pointer:coarse)').matches;panel.hidden=inline;if(inline)summaryOpen.after(body);else panel.append(body);}
- summaryLayout();matchMedia('(max-width:900px), (max-height:500px) and (pointer:coarse)').addEventListener('change',summaryLayout);
- function setSummary(open){body.hidden=!open;toggle.setAttribute('aria-expanded',String(open));summaryOpen.setAttribute('aria-expanded',String(open));panel.classList.toggle('compact',!open);if(open)scheduleSummary();else summaryGeneration++;}
+ const panel=el('section','','panel fire-summary');panel.id='fire-summary';panel.setAttribute('aria-label','Fire summaries');panel.hidden=true;const body=el('div','','summary-body');body.id='summary-body';body.hidden=true;panel.append(body);document.body.append(panel);
+ // The sidebar entry remains available to the assistant; the floating card stays hidden.
+ const summaryOpen=el('button','Summaries','wide-button');summaryOpen.id='summaries-open';summaryOpen.setAttribute('aria-expanded','false');document.querySelector('.map-actions').after(summaryOpen);summaryOpen.onclick=()=>setSummary(body.hidden);
+ function setSummary(open){body.hidden=!open;summaryOpen.setAttribute('aria-expanded',String(open));if(open)scheduleSummary();else summaryGeneration++;}
+
  function note(title,message){body.replaceChildren(el('h3',title),el('p',message,'muted'));}
  function cards(title,rows,description){body.replaceChildren(el('h3',title));const grid=el('div','','summary-grid');for(const [label,value]of rows){const card=el('div','');card.append(el('span',label),el('strong',value));grid.append(card);}body.append(grid,el('p',description,'muted'));}
+ function scheduleSummary(){clearTimeout(summaryTimer);summaryGeneration++;if(!body.hidden)summaryTimer=setTimeout(renderSummary,150);}
  function numericManifest(){return S.manifest.archive?{...P.manifest,assets:{...P.manifest.assets,...S.manifest.regional_assets}}:P.manifest;}
  function workerMessage(task,id,extra={}){return {id,task,manifest:numericManifest(),issue:S.manifest.issue_time_utc,lead:S.active.run.lead_hours,target:S.active.run.target_time_utc,...extra};}
- function scheduleSummary(){clearTimeout(summaryTimer);summaryGeneration++;if(!body.hidden)summaryTimer=setTimeout(renderSummary,150);}
  async function renderSummary(){
   const id=++summaryGeneration;if(body.hidden)return;C.summary=null;
   if(P.activeFires&&P.fireDataReady&&P.fireSource()==='latest'){
