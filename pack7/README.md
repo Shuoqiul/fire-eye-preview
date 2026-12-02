@@ -2,7 +2,7 @@
 
 ## Formula Preview
 
-The map uses the current formula route at +12 h on the native 5 km grid. The published baseline remains available when the forecast lacks suitable inputs, with scenario and change marked unavailable. A preview score and a score backed by a blind validation certificate are distinct.
+What-if operates at +12 h on the native 5 km grid. The ordinary public route uses the existing reference-weather calculation and labels its comparison **Illustrative**. A forecast with compatible same-issue physical inputs can supply **Preview** scores. Explicit research and certificate routes retain the published baseline when their required inputs are missing or incompatible. The three labels distinguish reference assumptions, research candidates, and blinded validation evidence.
 
 Wind requires compatible raw and published baseline grids, publication weights and parameters, and the actual background wind. Rain requires hourly weather and fuel inputs for the two moisture trajectories. A moving cyclone uses both routes. The two fixed-canopy fuel replacements require fitted crop or cell responses from the eligible experiment. The bundled public release contains the baseline grid; private research exports stay outside the Cloudflare bundle.
 

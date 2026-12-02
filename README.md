@@ -17,11 +17,11 @@ The webpage is hosted on GitHub Pages and normally reads verified forecast relea
 Public dataset: https://huggingface.co/datasets/yx21e/fire-eye-forecasts-preview
 
 
-## Counterfactual predictor
+## What-if
 
-The map sidebar includes a **Counterfactual predictor** for hurricane, high wind, heavy rain, and prescribed burn. The scenario calculation uses the native 5 km grid and the +12 h window. Hover over a cell after a run, or tap it on mobile, to see its baseline, change, and scenario values.
+The map sidebar opens **What-if** for hurricane, high wind, heavy rain, and prescribed burn. What-if occupies the sidebar's position while the editor is open. A scenario calculation uses the native 5 km grid and the +12 h window. Hover over a cell after a run, or tap it on mobile, to see its baseline, change, and scenario values.
 
-The current formulas have a separate Preview route. Available candidate scores are labelled Preview. A forecast with insufficient inputs retains the published baseline, with scenario and change marked unavailable. The [score staging notes](pack7/README.md) describe the data contract and the separate certified route.
+Ordinary public forecasts use the existing reference-weather calculation, labeled **Illustrative**. This provides a numerical comparison on the genuine released baseline. The **Preview** route uses compatible same-forecast physical inputs when supplied. The [score staging notes](pack7/README.md) describe the data contract and the separate certified route.
 
 Serve this directory over HTTP to preview locally:
 

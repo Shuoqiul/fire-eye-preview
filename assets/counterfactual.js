@@ -95,9 +95,9 @@
   function change(patch){try{setEvent({...state.event,...patch});}catch(e){message(e.message,'error');controls();}}
   function build() {
     if(panel)return;
-    panel=node('aside','','panel cf-panel');panel.id='cf-panel';panel.setAttribute('aria-label','Counterfactual predictor');
-    const head=node('header','','cf-head'),title=node('div');title.append(node('h2','Counterfactual predictor'));
-    const close=button('×',closePredictor,'icon-button');close.id='cf-close';close.setAttribute('aria-label','Close counterfactual predictor');head.append(title,close);panel.append(head);
+    panel=node('aside','','panel cf-panel');panel.id='cf-panel';panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','false');panel.setAttribute('aria-labelledby','cf-title');
+    const head=node('header','','cf-head'),title=node('div');const heading=node('h2','What-if');heading.id='cf-title';title.append(heading);
+    const close=button('×',closePredictor,'icon-button');close.id='cf-close';close.setAttribute('aria-label','Close What-if');head.append(title,close);panel.append(head);
     const body=node('div','','cf-body');
     const sampleNote=node('p','Reference weather','cf-hint');sampleNote.id='cf-sample-note';
     const sampleInput=node('input');sampleInput.type='file';sampleInput.accept='.json';sampleInput.id='cf-research-import';sampleInput.onchange=async()=>{try{const f=sampleInput.files[0];if(!f)return;if(f.size>40000000)throw Error('Use a prepared sample below 40 MB.');loadResearch(JSON.parse(await f.text()));}catch(e){message(e.message,'error');}finally{sampleInput.value='';}};const sampleLabel=node('label','Load research sample','cf-hint');sampleLabel.append(sampleInput);
@@ -394,7 +394,7 @@
       resultIndex=new Map(features.map(cell=>[cell.properties.index,cell]));
       geoKey=key;S().map.getSource('cf-result').setData(fc(features));}
     paintResultTexture(S().map);paint();}
-  function renderResult(){if(!state.result)return;const r=state.result;if(!r.score?.published?.[0])r.score={published:r.windows.map(w=>w.publishedBaseline),scenario:r.windows.map(w=>w.scenario),delta:r.windows.map(w=>w.delta)};output.hidden=false;clearCell();output.replaceChildren(node('h3','3 · Results'));if(!state.result.available){const notice=node('p','Scores unavailable','cf-result-note');notice.id='cf-unavailable-reason';output.append(notice);}
+  function renderResult(){if(!state.result)return;const r=state.result;if(!r.score?.published?.[0])r.score={published:r.windows.map(w=>w.publishedBaseline),scenario:r.windows.map(w=>w.scenario),delta:r.windows.map(w=>w.delta)};output.hidden=false;clearCell();const heading=node('div','','cf-result-head');heading.append(node('h3','3 · Results'));if(r.illustrativeFallback===true)heading.append(node('span','Illustrative','pill cf-illustrative'));output.replaceChildren(heading);if(!state.result.available){const notice=node('p','Scores unavailable','cf-result-note');notice.id='cf-unavailable-reason';output.append(notice);}
     if(state.view==='published'&&!state.result.available){state.view='baseline';}
     appendResultViews();if(state.view==='published'){const w=state.result.windows[state.windowIndex],reference=node('section','','cf-retained-reference');reference.append(node('p',`${date(w.targetTime)} · Mean score ${score(w.summary.publishedReference)}`,'cf-result-note'));output.append(reference);paint();return;}
     output.append(appendLegend());
@@ -412,10 +412,10 @@
     output.append(node('p','Ends '+date(w.targetTime),'cf-result-note'));
     if(!isBaseline&&state.result.certified)output.append(node('p',burn?'Fuel substitution · '+state.result.edit.before+' → '+state.result.edit.after:'Certified score','cf-result-note'));
     else if(!isBaseline&&state.result.unavailable)output.append(node('p','Scores unavailable','cf-result-note'));
-    else if(!isBaseline){const note=node('p',state.result.preview?'Preview · unvalidated':'Illustrative beta','cf-result-limits');note.dataset.mode=state.result.illustrativeFallback?'illustrative':'preview';note.id='cf-result-limits';output.append(note);}
+    else if(!isBaseline&&state.result.illustrativeFallback!==true){const note=node('p',state.result.preview?'Preview · unvalidated':'Illustrative','cf-result-limits');note.dataset.mode=state.result.preview?'preview':'illustrative';note.id='cf-result-limits';output.append(note);}
     const readout=node('p','Hover or tap a 5 km cell','cf-cell-readout');readout.id='cf-cell-readout';readout.setAttribute('aria-live','polite');output.append(readout);inspectLocation();
   }
-  async function execute(){if(!state.open)throw Error('Open the predictor first.');brush?.close();installLayers();const m=S().manifest,e=normalized(effectiveEvent(state.event)),id=++token;state.result=null;output.hidden=true;features=[];geoKey='';resultIndex=null;clearCell();S().map.getSource('cf-result').setData(fc([]));$('cf-run').disabled=true;paint();message('Running scenario');
+  async function execute(){if(!state.open)throw Error('Open What-if first.');brush?.close();installLayers();const m=S().manifest,e=normalized(effectiveEvent(state.event)),id=++token;state.result=null;output.hidden=true;features=[];geoKey='';resultIndex=null;clearCell();S().map.getSource('cf-result').setData(fc([]));$('cf-run').disabled=true;paint();message('Running scenario');
     try{
       let descriptor,windows=[];
       if(researchContext){descriptor=structuredClone(researchContext.grid);windows=researchContext.windows.map(w=>({...w,values:new Float32Array(w.values)}));}
@@ -429,20 +429,21 @@
       let result;try{result=await window.FireScenarioPreview.run(input);}catch(error){window.FireScenarioPreviewFailure=error.message;state.bridgeError=error.message;console.info('Scenario preview',error.message);}
       if(!result)result={available:false,reason:'Scores unavailable',...(!researchContext?{missingPhysicalFields:true}:{}),windows:windows.map(w=>({...w,publishedBaseline:new Float32Array(w.values),baseline:new Float32Array(w.values),scenario:new Float32Array(w.values).fill(NaN),delta:new Float32Array(w.values).fill(NaN)})),footprint:{indices:[]},scoreSpan:0,span:0};
       if(id!==token||!state.open||S().manifest!==m)return null;
-      grid=descriptor;state.result=result;state.release=m.release_id;let index=result.windows.findIndex(w=>w.leadHours===S().active.run.lead_hours);if(index<0)index=0;state.windowIndex=index;state.view=result.available?'scenario':'baseline';if(!researchContext)await S().select(result.windows[index].leadHours);if(id!==token||!state.open)return null;installLayers();S().map.getSource('cf-result').setData(fc([]));renderResult();drawResult();panel.scrollTop=Math.max(0,(output.offsetTop||0)-70);message(result.available?'Scenario ready':'',result.available?'success':'');return result;
+      grid=descriptor;state.result=result;state.release=m.release_id;let index=result.windows.findIndex(w=>w.leadHours===S().active.run.lead_hours);if(index<0)index=0;state.windowIndex=index;state.view=result.available?'scenario':'baseline';if(!researchContext&&S().active.run.lead_hours!==result.windows[index].leadHours)await S().select(result.windows[index].leadHours);if(id!==token||!state.open)return null;installLayers();S().map.getSource('cf-result').setData(fc([]));renderResult();drawResult();panel.scrollTop=Math.max(0,(output.offsetTop||0)-70);message(result.available?'Scenario ready':'',result.available?'success':'');return result;
     }catch(e){if(id===token){state.result=null;output.hidden=true;paint();message(e.message,'error');}return null;}finally{if(id===token&&$('cf-run')){$('cf-run').disabled=false;paint();}}
   }
   function frameEvent(){
     const e=state.event;if(!e||!state.open)return;
     const pts=e.track?e.track.map(p=>p.slice(0,2)):e.polygon||[move(e.center,225,e.radiusKm*1.5),move(e.center,45,e.radiusKm*1.5)];
     const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]),mobile=innerWidth<=640;
-    const pad=mobile?mapCanvasPadding():{top:85,bottom:60,left:Math.min(410,innerWidth*.35),right:80};
+    const pad=mapCanvasPadding();
     S().map.fitBounds([[Math.min(...xs),Math.min(...ys)],[Math.max(...xs),Math.max(...ys)]],{padding:pad,maxZoom:5.5,duration:0});
   }
   function setMode(mode){if(!['everyone','expert'].includes(mode))return;state.mode=mode;if(mode==='everyone'&&state.event)setEvent(state.event);else {controls();geometry();}}
   function setView(view){if(!['baseline','scenario','change','published'].includes(view))return;if(state.result?.available===false&&view!=='baseline')view='baseline';state.view=view;if(state.result){renderResult();drawResult();inspectLocation();}else paint();}
   async function setWindow(i){if(!state.result)return;state.windowIndex=Math.max(0,Math.min(state.result.windows.length-1,i));if(!researchContext)await S().select(state.result.windows[state.windowIndex].leadHours);if(state.open&&state.result){renderResult();drawResult();inspectLocation();}}
   function forecastChanged(){if(!state.open)return;if(state.result&&state.release===S().manifest.release_id){const i=state.result.windows.findIndex(w=>w.leadHours===S().active.run.lead_hours);if(i>=0){state.windowIndex=i;renderResult();drawResult();return;}}invalidate('Published forecast changed. Run to update the comparison.');}
+  function renderedLeadChanged(){if(!state.open||!state.result)return;const lead=S().active?.run?.lead_hours,index=state.result.windows.findIndex(w=>w.leadHours===lead);if(index<0||index===state.windowIndex)return;state.windowIndex=index;renderResult();drawResult();}
   function click(e){
     if(brush?.active||e.originalEvent?._cfBrush)return;if(!state.open)return saved.click?.(e);if(suppressClick){suppressClick=false;return;}const p=[e.lngLat.lng,e.lngLat.lat];
     if(drawing){drawing.push(p);geometry();controls();return;}
@@ -496,33 +497,42 @@
   function cancelTouch(){touchStart=null;clearCell();}
   function key(e){if(e.key==='Escape'){if(brush?.active)return;if(drawing){drawing=null;geometry();controls();}else closePredictor();}}
   function mapCanvasPadding(){
-    const w=innerWidth,h=innerHeight;
-    if(w<=900){
-      const controls=h<=500?Math.min(180,Math.round(h*.43)):Math.round(h*.58),toolbar=52;
-      return {top:54,bottom:Math.min(48,Math.round(h*.13)),left:Math.min(28,Math.round(w*.09)),right:22};
-    }
-    return {top:88,bottom:60,left:Math.min(385,Math.round(w*.34)),right:78};
+    const panelBox=panel?.getBoundingClientRect(),mapBox=S().map.getContainer().getBoundingClientRect(),mobile=innerWidth<=640;
+    const panelRight=panelBox?panelBox.right-mapBox.left:0;
+    const blockerBottom=innerHeight<=500&&panelBox?.bottom>mapBox.top?Math.max(0,panelBox.bottom-mapBox.top):0;
+    return {top:mobile?mapBox.top>0?0:54:88,bottom:Math.max(60,blockerBottom),left:Math.min(Math.max(28,Math.ceil(panelRight+12)),Math.max(28,Math.round(mapBox.width-96))),right:78};
   }
-  async function open(){if(state.open)return true;if(!S()?.ready){$('counterfactual-open').textContent='Forecast loading';return false;}const s=S(),map=s.map,previous={opacity:s.riskOpacity,visible:s.riskVisible,click:s.onMapClick,inspection:!$('inspection').hidden,selected:s.selected,pan:map.dragPan.isEnabled(),padding:map.getPadding(),mapH:map.getContainer().clientHeight};await loadCoast();if(state.open)return true;build();
-    state.event||=defaults('high_wind',s.selected||[-120,38]);state.open=true;saved=previous;s.nativeRiskOnly=true;window.fireEyeAdaptiveResolution?.display?.();panel.hidden=false;if($('cf-sample-note'))$('cf-sample-note').textContent=sampleLabelText();$('inspection').hidden=true;s.onMapClick=click;$('counterfactual-open').setAttribute('aria-expanded','true');$('counterfactual-open').classList.add('active');document.body.classList.add('counterfactual-active');installLayers();const windCanvas=node('canvas','','cf-wind-animation');windCanvas.id='cf-wind-animation';map.getContainer().append(windCanvas);animation=requestAnimationFrame(animate);map.on('zoomend',geometry);map.on('moveend',geometry);map.on('style.load',restoreLayers);controls();geometry();state.result=null;output.hidden=true;map.getContainer().addEventListener('pointerleave',dismissHover);window.addEventListener('blur',clearCell);window.addEventListener('resize',handleResize);map.getContainer().addEventListener('touchcancel',cancelTouch);message(researchContext?'Research preview':'Reference weather');void autoResearch();
-    map.on('mousedown',down);map.on('mousemove',moveHandle);map.on('mouseup',up);map.on('touchstart',down);map.on('touchmove',moveHandle);map.on('touchend',up);window.addEventListener('mouseup',up);window.addEventListener('keydown',key);window.addEventListener('fire-eye:forecast-changed',forecastChanged);map.getContainer().addEventListener('mouseleave',dismissHover);document.addEventListener('keydown',brushEscape);handleResize();$('cf-close').focus();return true;
+  async function open(){if(state.open)return true;if(!S()?.ready){$('counterfactual-open').textContent='Forecast loading';return false;}
+    const s=S(),map=s.map,sidebar=$('sidebar'),menu=$('menu-toggle'),peek=$('sidebar-peek'),adaptive=$('resolution-auto-status');
+    const sidebarState={collapsed:sidebar.classList.contains('collapsed'),bodyCollapsed:document.body.classList.contains('sidebar-hidden'),hidden:sidebar.hidden,peekHidden:peek.hidden,expanded:menu.getAttribute('aria-expanded'),adaptive:adaptive?.hidden,platformOpen:window.fireEyePlatform?.sidebarOpen};
+    s.sidebarOpen=!sidebarState.collapsed;
+    const previous={opacity:s.riskOpacity,visible:s.riskVisible,click:s.onMapClick,inspection:!$('inspection').hidden,selected:s.selected,pan:map.dragPan.isEnabled(),padding:{...map.getPadding()},mapH:map.getContainer().clientHeight,sidebar:sidebarState};await loadCoast();if(state.open)return true;build();
+    state.event||=defaults('high_wind',s.selected||[-120,38]);state.open=true;saved=previous;s.nativeRiskOnly=true;window.fireEyeAdaptiveResolution?.display?.();
+    document.body.classList.add('counterfactual-active');sidebar.classList.add('collapsed');sidebar.inert=true;sidebar.setAttribute('aria-hidden','true');document.body.classList.add('sidebar-hidden');menu.setAttribute('aria-expanded','false');peek.hidden=true;if(adaptive)adaptive.hidden=true;
+    panel.hidden=false;if($('cf-sample-note'))$('cf-sample-note').textContent=sampleLabelText();$('inspection').hidden=true;s.onMapClick=click;$('counterfactual-open').setAttribute('aria-expanded','true');$('counterfactual-open').classList.add('active');installLayers();const windCanvas=node('canvas','','cf-wind-animation');windCanvas.id='cf-wind-animation';map.getContainer().append(windCanvas);animation=requestAnimationFrame(animate);map.on('zoomend',geometry);map.on('moveend',geometry);map.on('style.load',restoreLayers);controls();geometry();state.result=null;output.hidden=true;map.getContainer().addEventListener('pointerleave',dismissHover);window.addEventListener('blur',clearCell);window.addEventListener('resize',handleResize);map.getContainer().addEventListener('touchcancel',cancelTouch);message(researchContext?'Research preview':'Reference weather');void autoResearch();
+    map.on('mousedown',down);map.on('mousemove',moveHandle);map.on('mouseup',up);map.on('touchstart',down);map.on('touchmove',moveHandle);map.on('touchend',up);map.on('idle',renderedLeadChanged);window.addEventListener('mouseup',up);window.addEventListener('keydown',key);window.addEventListener('fire-eye:forecast-changed',forecastChanged);map.getContainer().addEventListener('mouseleave',dismissHover);document.addEventListener('keydown',brushEscape);handleResize();$('cf-close').focus();return true;
   }
   function handleResize(){
-    if(!state.open)return;clearTooltip();const s=S(),map=s.map,old=saved.mapH||0,next=map.getContainer().clientHeight;
-    if(!old||!next)return;saved.mapH=next;map.setPadding({...map.getPadding(),bottom:Math.max(0,map.getPadding().bottom+next-old)});
+    if(!state.open)return;clearTooltip();const map=S().map,old=saved.mapH||0,next=map.getContainer().clientHeight;
+    if(old&&next)saved.mapH=next;frameEvent();
   }
   function closePredictor(){if(!state.open)return;resetBrushMode();brush?.close();clearCell();const s=S(),map=s.map;s.map.off('zoomend',geometry);s.map.off('moveend',geometry);s.map.off('style.load',restoreLayers);s.map.getContainer().removeEventListener('pointerleave',dismissHover);window.removeEventListener('blur',clearCell);window.removeEventListener('resize',handleResize);map.getContainer().removeEventListener('touchcancel',cancelTouch);cancelAnimationFrame(animation);icons.forEach(icon=>icon.remove());icons=[];$('cf-wind-animation')?.remove();token++;state.open=false;drawing=null;drag=null;state.result=null;output.hidden=true;panel.hidden=true;s.nativeRiskOnly=false;window.fireEyeAdaptiveResolution?.display?.();if(s.onMapClick===click)s.onMapClick=saved.click;s.setRiskDisplay(saved.opacity,saved.visible);if(saved.pan)map.dragPan.enable();else map.dragPan.disable();map.setPadding(saved.padding);s.selected=saved.selected;$('inspection').hidden=!saved.inspection;
-    for(const [name,fn] of [['mousedown',down],['mousemove',moveHandle],['mouseup',up],['touchstart',down],['touchmove',moveHandle],['touchend',up]])map.off(name,fn);window.removeEventListener('mouseup',up);window.removeEventListener('keydown',key);window.removeEventListener('fire-eye:forecast-changed',forecastChanged);document.removeEventListener('keydown',brushEscape);resetBrushMode();map.getContainer().removeEventListener('mouseleave',dismissHover);
-    for(const id of ['cf-result-raster','cf-result-fill','cf-area-fill','cf-event-fill','cf-event-line','cf-event-handles'])if(map.getLayer(id))map.removeLayer(id);for(const id of ['cf-result-image','cf-result','cf-area','cf-event'])if(map.getSource(id))map.removeSource(id);document.body.classList.remove('counterfactual-active');$('counterfactual-open').setAttribute('aria-expanded','false');$('counterfactual-open').classList.remove('active');$('counterfactual-open').focus();}
+    for(const [name,fn] of [['mousedown',down],['mousemove',moveHandle],['mouseup',up],['touchstart',down],['touchmove',moveHandle],['touchend',up],['idle',renderedLeadChanged]])map.off(name,fn);window.removeEventListener('mouseup',up);window.removeEventListener('keydown',key);window.removeEventListener('fire-eye:forecast-changed',forecastChanged);document.removeEventListener('keydown',brushEscape);resetBrushMode();map.getContainer().removeEventListener('mouseleave',dismissHover);
+    for(const id of ['cf-result-raster','cf-result-fill','cf-area-fill','cf-event-fill','cf-event-line','cf-event-handles'])if(map.getLayer(id))map.removeLayer(id);for(const id of ['cf-result-image','cf-result','cf-area','cf-event'])if(map.getSource(id))map.removeSource(id);document.body.classList.remove('counterfactual-active','sidebar-hidden');
+    const sidebar=$('sidebar'),menu=$('menu-toggle'),peek=$('sidebar-peek'),adaptive=$('resolution-auto-status'),prior=saved.sidebar;
+    sidebar.inert=false;sidebar.removeAttribute('aria-hidden');sidebar.classList.toggle('collapsed',prior.collapsed);document.body.classList.toggle('sidebar-hidden',prior.bodyCollapsed);sidebar.hidden=prior.hidden;peek.hidden=prior.peekHidden;menu.setAttribute('aria-expanded',prior.expanded);if(adaptive)adaptive.hidden=prior.adaptive;if(prior.platformOpen!==undefined)window.fireEyePlatform.sidebarOpen=prior.platformOpen;
+    map.setPadding(saved.padding);
+    $('counterfactual-open').setAttribute('aria-expanded','false');$('counterfactual-open').classList.remove('active');$('counterfactual-open').focus();}
   function restoreLayers(){if(!state.open)return;geoKey='';installLayers();geometry();if(state.result)drawResult();}
   function loadResearch(data){
     const context=FireResearchData.parse(data);researchContext=context;invalidate('Research snapshot loaded: '+date(context.issueTimeUtc));
     const note=$('cf-sample-note');if(note)note.textContent=sampleLabelText();return context;
   }
   async function autoResearch(){
-    if(researchContext||researchRequest||!['localhost','127.0.0.1'].includes(location.hostname))return;
+    if(researchContext||researchRequest||!['localhost','127.0.0.1'].includes(location.hostname)||new URLSearchParams(location.search).get('research')!=='1')return;
     researchRequest=fetch('/api/research-sample').then(async r=>{if(!r.ok)return null;const type=r.headers.get('content-type')||'';return type.includes('json')?r.json():console.info('Research sample endpoint ready')&&null;}).then(data=>{if(data)loadResearch(data);}).catch(()=>{}).finally(()=>{researchRequest=null;});return researchRequest;
   }
   window.fireEyeCounterfactual={open,close:closePredictor,run:execute,startBrush,setEvent,setMode,setView,setWindow,defaults,normalize:normalized,loadResearch,cellLabel,exactCell,get tooltip(){return tooltip?.textContent||null;},get researchContext(){return researchContext;},getState:()=>state,get state(){return state;},get event(){return state.event;},get result(){return state.result;},get visuals(){return {windArrows:windArrows.length,cyclones:icons.length,brushActive:!!brush?.active,lightning:stormSymbols.filter(s=>s.kind==='lightning').length,rain:stormSymbols.filter(s=>s.kind==='rain').map(s=>({corners:s.corners,drops:s.drops})),windVectors:windArrows.map(a=>({from:a.points[0],to:a.points.at(-1),points:a.points,phase:a.phase}))};}};
   $('counterfactual-open').addEventListener('click',open);
+  if(new URLSearchParams(location.search).get('research')==='1')void autoResearch();
 })();

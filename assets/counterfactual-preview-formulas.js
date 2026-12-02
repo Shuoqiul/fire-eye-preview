@@ -8,6 +8,7 @@
   const cyclone=cjs?require('./counterfactual-pack7-cyclone.js'):root.FirePack7Cyclone;
   const weather=cjs?require('./counterfactual-pack7-weather.js'):root.FirePack7Weather;
   const live=cjs?require('./counterfactual-pack7-live.js'):root.FirePack7Live;
+  const legacy=cjs?require('./counterfactual-engine.js'):root.FireCounterfactual;
   // Pack 5 frozen historical prior and the Pack 3 raw-reference FWI2025 fit.
   const BETA=Object.freeze([0,0,6.603204705032689e-6,-.00017378444609950175,-.000523632729042229]);
   const RAIN_BETA=rain.previewRawCoefficient.value;
@@ -180,18 +181,77 @@
       throw Error('Matching hourly weather and fuel required');
   }
 
-  async function run(input) {
-    const {grid:g,event:e,projection:pr,manifest:m}=input;
-    const w=windowOf(input);
-    if(!w||!e||!exactGrid(g)||!pr)return retained(input,'Native +12 h grid required');
+  function publicRisk(input,e,fallback) {
+    const {grid:g,windows}=input,w=windowOf(input);
+    const baseline=w.values;
+    let enabled=false,research=false;
     try{
-      if(!input.context?.privateLocalSample&&live.enabled(m,locationOf(input))){
+      enabled=live.enabled(input.manifest,locationOf(input));
+      research=locationOf(input).searchParams.get('research')==='1';
+    }catch(error){return retained(input,error.message);}
+    const strict=!!input.context||!!input.manifest?.scenario_preview||enabled||research;
+    if(strict||!legacy?.run||typeof legacy.normalize!=='function'||!e||!['hurricane','high_wind','heavy_rain','prescribed_burn'].includes(e.type))
+      return retained(input,fallback||'Strict scenario inputs unavailable');
+    try{
+      const project=typeof input.project==='function'?input.project:
+        typeof input.projection?.forward==='function'?(x,y)=>input.projection.forward([x,y]):null;
+      const exactBaseline=new globalThis.Float32Array(baseline);
+      if(!(exactBaseline instanceof Float32Array))throw Error('Scenario window values must use the page Float32Array');
+      const r=legacy.run({grid:g,windows:[{leadHours:12,targetTime:w.targetTime,values:exactBaseline}],
+        event:legacy.normalize(e),project});
+      const result=r.windows?.[0],published=r.score?.published?.[0],scenario=r.score?.scenario?.[0],delta=r.score?.delta?.[0];
+      if(!result||!r.available||published?.length!==baseline.length||scenario?.length!==baseline.length||
+         delta?.length!==baseline.length)throw Error(r.reason||'Scenario has no numerical footprint');
+      for(let i=0;i<baseline.length;i++){
+        if(!finite(baseline[i])){
+          if(finite(scenario[i])||finite(delta[i]))throw Error('Scenario added values over forecast nodata');
+          continue;
+        }
+        if(published[i]!==baseline[i]||!finite(scenario[i])||!finite(delta[i])||
+           delta[i]!==Math.fround(scenario[i]-baseline[i])||scenario[i]<0||scenario[i]>1)
+          throw Error('Illustrative result differs from the published baseline');
+      }
+      return {...r,available:true,certified:false,preview:false,illustrativeFallback:true,
+        label:'Illustrative',reason:'Reference weather · illustrative event response',
+        windows:[{...result,publishedBaseline:published}],
+        score:{published:[published],scenario:[scenario],delta:[delta],available:true}};
+    }catch(error){return retained(input,error.message||fallback||'Illustrative scenario unavailable');}
+  }
+
+  async function run(input) {
+    const {grid:g,event:e,projection:pr,manifest:m}=input||{};
+    const w=windowOf(input);
+    if(!w||!w.values?.length||!exactGrid(g))return retained(input,'Native +12 h grid required');
+    if(!e)return publicRisk(input,null);
+    if(!pr)return publicRisk(input,e,'Projection required for the scenario');
+    try{
+      if(input.context?.privateLocalSample){
+        const c=bind(input);
+        if(!['high_wind','heavy_rain','hurricane'].includes(e.type))
+          throw Error('This event has no certified private preview formula');
+        return boundPreview(input,c,e,pr,m,g);
+      }
+      if(live.enabled(m,locationOf(input))){
         const cache=await live.load(m,locationOf(input));
         return live.fromCache(cache,m,g,e,pr);
       }
-      if(e.type==='prescribed_burn')return retained(input,'Paired fuel results required');
-      if(!input.context&&m?.scenario_preview)input={...input,context:await loadInputs(m,g)};
-      const c=bind(input),n=c.published.length,scenario=Float32Array.from(c.published),delta=missing(n),indices=[];
+      if(!input.context&&!m?.scenario_preview)return publicRisk(input,e);
+      if(input.context&&typeof input.context!=='object')throw Error('Malformed configured Preview context');
+      if(!input.context)input={...input,context:await loadInputs(m,g)};
+      if(typeof input.context.grid!=='object'||!input.context.publication||!input.context.mask||
+         !input.context.raw||!input.context.published||!input.context.weights)
+        throw Error('Malformed configured Preview context');
+      if(e.type==='prescribed_burn')throw Error('Paired fuel results required');
+      return boundPreview(input,bind(input),e,pr,m,g);
+    }catch(error){return retained(input,error.message||'Scenario unavailable');}
+  }
+
+  function boundPreview(input,c,e,pr,m,g){
+    try{
+      if(!c||!exactGrid(g)||typeof pr?.forward!=='function')throw Error('Matching +12 h inputs required');
+      const w=windowOf(input);
+      if(!w||w.values?.length!==c.published?.length)throw Error('Matching +12 h inputs required');
+      const n=c.published.length,scenario=Float32Array.from(c.published),delta=missing(n),indices=[];
       for(let i=0;i<n;i++)if(c.mask[i])delta[i]=0;
       function store(i,value) {
         scenario[i]=value;
@@ -265,7 +325,7 @@
       return {available:true,certified:false,preview:true,label:'Preview',issueTimeUtc:c.issueTime,
         windows:[{leadHours:12,targetTime:c.targetTime,publishedBaseline:baseline,baseline,scenario,delta,scoreSpan:span,summary}],
         score:{published:[baseline],scenario:[scenario],delta:[delta],available:true},footprint:{indices},scoreSpan:span,span:0};
-    }catch(e){return retained(input,e.message||'Scenario unavailable');}
+    }catch(error){return retained(input,error.message||'Scenario unavailable');}
   }
 
   function distanceToSegment(x,y,a,b){
