@@ -172,6 +172,17 @@
     return daily*25.4/24;
   }
 
+  // Tuleya et al. (2007), Eqs. 1–2 and Table 1: use intensity at landfall
+  // to select the gauge fit, then elapsed time to compute inland rain.
+  function gaugeRcliperParameters(landfallKt,hoursInland){
+    domain('landfall wind kt',landfallKt,34,Infinity);
+    domain('hours inland',hoursInland,0,48);
+    const hurricane=landfallKt>=64;
+    const [rmKm,reKm,a,b,tau]=hurricane?[20,168,5.8,1.9,.045]:[30,188,2.1,1.4,.042];
+    const inPerDay=a*Math.exp(-tau*hoursInland)+b;
+    return {rmKm,reKm,t0InDay:inPerDay,tmInDay:inPerDay};
+  }
+
   const NAUTICAL_MILE_KM=1.852;
   function atlanticStormParameters(vmaxKt,lat,speedKt=12){
     domain('maximum wind kt',vmaxKt,0,Infinity);
@@ -250,7 +261,7 @@
   const api={
     FFMC_COEFFICIENT,DAILY_DELAY_COUNTS,provenance,defaults,
     moistureFromFFMC,ffmcFromMoisture,hourlyRainMoisture,hourlyFFMC,
-    fineFuelFactor,initialSpreadIndex,windLogRatio,blendWindVectors,rcliperParameters,rcliperRainRate,
+    fineFuelFactor,initialSpreadIndex,windLogRatio,blendWindVectors,rcliperParameters,rcliperRainRate,gaugeRcliperParameters,
     atlanticStormParameters,cycloneWind,cycloneRadius,
     dailyDiscoveryKernel,halfDayDiscoveryKernel,holdoverProbability,areaMixture,
     oddsShift:function(score,shift){

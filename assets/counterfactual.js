@@ -75,7 +75,7 @@
     if(type==='hurricane'&&window.FireDrawing){e.track=FireDrawing.coastalTrack(view,map?.getZoom()||4);e.center=e.track[0].slice(0,2);}
     if(['heavy_rain','prescribed_burn'].includes(type))e.area=defaultArea(e);
     if(type==='high_wind')e.radiusKm=50;
-    return FirePresets.apply(e,undefined,coast||undefined);
+    return FirePresets.apply(e);
   }
   function defaultArea(e){const radius=e.radiusKm,nw=move(e.center,315,radius*1.8),se=move(e.center,135,radius*1.8),width=80,height=80,mask=[];for(let y=0;y<height;y++)for(let x=0;x<width;x++)mask.push(Math.hypot(x-39.5,y-39.5)<28?1:0);return {width,height,bounds:[nw[0],se[1],se[0],nw[1]],mask};}
 
@@ -89,7 +89,7 @@
     if(state.mode!=='everyone')return value;
     const next={...value,startH:0,durationH:24};
     if(next.type==='high_wind')next.radiusKm=Math.max(10,Math.min(100,next.radiusKm));
-    if(next.type==='hurricane'&&next.track){next.cyclonePresetKt??=next.track[0][2];next.track=FirePresets.weakenTrack(next.track,next.cyclonePresetKt,coast||undefined);}
+    if(next.type==='hurricane'&&next.track){next.cyclonePresetKt??=next.track[0][2];next.track=next.track.map(([lon,lat])=>[lon,lat,next.cyclonePresetKt]);}
     return next;
   }
   function setEvent(value){state.event=normalized(publicEvent(value));invalidate();if(state.open){controls();geometry();}}
@@ -136,7 +136,7 @@
     document.querySelectorAll('.cf-event-btn').forEach(b=>{const on=b.dataset.event===e.type;b.classList.toggle('selected',on);b.setAttribute('aria-pressed',on);});
     if(state.mode==='expert')box.append(node('p',`${e.center[1].toFixed(3)}°, ${e.center[0].toFixed(3)}°`,'cf-hint'));
     if(state.mode==='everyone') {
-      const group=node('div','','cf-presets');for(const [label,drivers] of presets[e.type]){const on=FirePresets.matches(e,[label,drivers]);const b=button(label,()=>{change(FirePresets.apply(e,[label,drivers],coast||undefined));},'cf-preset');b.setAttribute('aria-pressed',on);b.dataset.preset=label;const detail=Object.entries(drivers).filter(([k])=>k!=='vmax').map(([k,v])=>k==='windMph'?v+' mph':k==='rainIn'?v+' in':k==='coverage'?Math.round(v*100)+'% coverage':k==='ageYears'?v+' years':k==='treatedFraction'?Math.round(v*100)+'% treated':v?'dry':'wet').join(' · ');b.append(node('small',detail));group.append(b);}box.append(group);
+      const group=node('div','','cf-presets');for(const [label,drivers] of presets[e.type]){const on=FirePresets.matches(e,[label,drivers]);const b=button(label,()=>{change(FirePresets.apply(e,[label,drivers]));},'cf-preset');b.setAttribute('aria-pressed',on);b.dataset.preset=label;const detail=Object.entries(drivers).filter(([k])=>k!=='vmax').map(([k,v])=>k==='windMph'?v+' mph':k==='rainIn'?v+' in':k==='coverage'?Math.round(v*100)+'% coverage':k==='ageYears'?v+' years':k==='treatedFraction'?Math.round(v*100)+'% treated':v?'dry':'wet').join(' · ');b.append(node('small',detail));group.append(b);}box.append(group);
     }
     const fields=node('div','','cf-expert-fields');
     if(state.mode==='everyone'&&e.type==='high_wind')windWidthControl(fields,e);
@@ -170,7 +170,12 @@
   }
   const move=(p,b,d)=>{const lat=d/110.57*Math.cos(b*Math.PI/180),lon=d/(111.32*Math.cos(p[1]*Math.PI/180))*Math.sin(b*Math.PI/180);return[p[0]+lon,p[1]+lat];};
   function shadow(e) {
-    const points=[];for(let i=0;i<e.track.length-1;i++)for(let k=0;k<8;k++){const a=e.track[i],b=e.track[i+1],t=k/8;points.push(a.map((v,j)=>v+(b[j]-v)*t));}points.push(e.track.at(-1));
+    const origin=e.validHours||0,points=[];
+    for(let i=0;i<e.track.length-1;i++)for(let k=0;k<8;k++){
+      const a=e.track[i],b=e.track[i+1],t=k/8,c=model.trackCenter(e,origin+12*(i+t));
+      points.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,c.vmax]);
+    }
+    points.push([...e.track.at(-1).slice(0,2),model.trackCenter(e,origin+12*(e.track.length-1)).vmax]);
     const radii=points.map(p=>FirePresets.shadowRadius(p[2])),parts=points.map((p,i)=>[model.ring(p.slice(0,2),radii[i],24)]);
     for(let i=1;i<points.length;i++){const a=points[i-1],b=points[i],bearing=Math.atan2((b[0]-a[0])*Math.cos(a[1]*Math.PI/180),b[1]-a[1])*180/Math.PI,ring=[move(a,bearing+90,radii[i-1]),move(b,bearing+90,radii[i]),move(b,bearing-90,radii[i]),move(a,bearing-90,radii[i-1])];ring.push(ring[0]);parts.push([ring]);}
     return {type:'MultiPolygon',coordinates:polygonClipping.union(...parts)};
@@ -196,7 +201,15 @@
   function brushEscape(e){if(e.key==='Escape'&&brush&&!brush.active)resetBrushMode();}
   function setBrushMode(active){document.body.classList.toggle('cf-brush-active',!!active);}
   function resetBrushMode(){setBrushMode(false);}
-  function effectiveEvent(e){return e.type==='hurricane'&&state.mode==='expert'&&coast?{...e,track:FirePresets.weakenTrack(e.track,e.track[0][2],coast,{manual:true})}:e;}
+  const landfallByEvent=new WeakMap();
+  function effectiveEvent(e){
+    if(e.type!=='hurricane'||state.mode==='expert'||!coast||e.landfallHours!=null)return e;
+    const manifest=S()?.manifest,query=new URLSearchParams(location.search);
+    if(researchContext||manifest?.scenario_preview||manifest?.pack7||query.get('pack7')==='1'||query.get('research')==='1')return e;
+    if(!landfallByEvent.has(e))landfallByEvent.set(e,FirePresets.firstLandfall(e.track,coast,e.validHours||0));
+    const landfallHours=landfallByEvent.get(e);
+    return landfallHours===null?e:{...e,landfallHours};
+  }
   function updateIcons(e){
     const points=e.type==='hurricane'?e.track:[];
     while(icons.length>points.length)icons.pop().remove();
@@ -249,7 +262,9 @@
     windGeometryKey=windCameraKey(map);windArrows=arrows;
   }
   function geometry() {
-    if(!state.open)return;const map=S().map,e=effectiveEvent(state.event),f=[];updateIcons(e);if(e.type!=='high_wind')windArrows=[];
+    if(!state.open)return;const map=S().map,e=effectiveEvent(state.event),f=[];
+    if(e.type==='hurricane')updateIcons({...e,track:e.track.map(([x,y],i)=>[x,y,model.trackCenter(e,(e.validHours||0)+12*i).vmax])});
+    else{updateIcons(e);windArrows=[];}
     if(e.type==='hurricane')f.push(feature(shadow(e),'shadow'),line(e.track.map(p=>p.slice(0,2)),'track'));
     if(e.type==='high_wind')refreshWind();
     if(e.area){

@@ -29,7 +29,7 @@
     formula:'d=clamp(kappa*log((1+ISIA)/(1+ISIB)),-1,1); q=s*exp(d)/(1-s+s*exp(d))',
     baselineGate:'Contemporaneous PUBLISHED occupancy score; it is an illustrative receptivity gate, not measured fuel dryness.',
     rain:'An outcome percent change is unavailable; the native FFMC/ISI moisture response remains a separate diagnostic.',
-    weakStorm:'Below 34 kt, a bounded local wind diagnostic uses the R34 core shape at Vmax/34; mapped score retains the published occupancy value.',
+    weakStorm:'A compact weak-vortex continuation supplies local winds below 34 kt. The occupancy score bridge remains illustrative.',
     lightning:'The lightning score overlay uses an illustrative odds adjustment. Conditional discovery remains a separate diagnostic.',
     uncertainty:'The bridge is illustrative and requires a model-derived paired rerun for causal coefficients.'
   });
@@ -39,9 +39,9 @@
     endpoint:'Initial spread index (ISI)',unit:'ISI',version:'20261117-research',
     evidence:'Published hourly FFMC/ISI mechanisms; source-specific storm fields; conditional discovery fit.',
     rain:'Hourly positive-rain wetting followed by temperature/RH/wind-driven state recovery.',
-    hurricaneFields:'North Atlantic Knaff R34/R64 local wind for wind-driven ISI; R-CLIPER Table 2 rain has a separately tapered 500 km app-domain edge and 35–150 kt support.',
-    weakStorm:'Below 34 kt, local wind remains a bounded diagnostic with the R34 core shape scaled by Vmax/34; mapped published score stays exact.',
-    hurricaneScore:'Wind ISI uses the Knaff local wind to .85 R34. Illustrative rain ISI enters only after 2.54 mm of rolling 24 h added rain and reaches full contribution at 6.35 mm; this app choice borrows Tuleya verification levels and is not a validated fire threshold.',
+    hurricaneFields:'North Atlantic Rankine wind, Kaplan–DeMaria inland intensity, and Tuleya Table 1 inland / Table 2 offshore rain; the rain envelope tapers to zero at 500 km.',
+    weakStorm:'R34 reports the 34 kt contour. A compact, scaled Rankine continuation supplies wind and score response below that reporting threshold.',
+    hurricaneScore:'End-window local wind and hourly fuel moisture feed paired ISI. Earlier rain persists through the moisture state; the occupancy bridge is illustrative.',
     lightning:'Discovery timing is conditional on an already matched reported fire. Exposure-conditioned ignition requires the corresponding model.',
     burn:'Treatment response uses supplied paired fuel-process outcomes. Treatment type and recovery rules are required.',
     outputs:'Published mapped scores and their illustrative bounded score bridge; native FFMC/ISI diagnostics retain their own units.',
@@ -292,14 +292,6 @@
     const index=clamp(Math.floor((leadHours-(e.validHours||0))/12),0,e.track.length-2),a=e.track[index],b=e.track[index+1],mean=(a[1]+b[1])/2;
     return {speed:distance(a.slice(0,2),b.slice(0,2))/12/NMI_TO_KM,bearing:(Math.atan2((b[0]-a[0])*Math.cos(mean*Math.PI/180),b[1]-a[1])*180/Math.PI+360)%360};
   }
-  function localHurricaneWind(e,leadHours,point){
-    const c=trackCenter(e,leadHours);if(c.offTrack||c.vmax<=0)return 0;
-    const motion=stormMotion(e,leadHours),dx=(point[0]-c.lon)*kmPerLon(c.lat),dy=(point[1]-c.lat)*KM_PER_DEG_LAT,bearing=(Math.atan2(dx,dy)*180/Math.PI+360)%360,theta=(motion.bearing+90-bearing+360)%360;
-    const r=Math.hypot(dx,dy),extent=effectiveR34Extent(e,c.vmax,c.lat,theta,motion.speed),core=effectiveR34Extent(e,c.vmax,c.lat,r<1?motion.bearing+90:theta,motion.speed);
-    if(!(extent>0)||r>=extent*.85)return 0;
-    if(c.vmax>=34)return Math.min(c.vmax,tcWind(c.vmax,c.lat,r,theta,motion.speed));
-    return Math.min(c.vmax,34)*(1-r/core);
-  }
   function quadrantInterp(radii, theta) {
     const th = ((theta % 360) + 360) % 360;
     const i = Math.floor(((th + 45) % 360) / 90) % 4;
@@ -329,34 +321,11 @@
     return out;
   }
   function decayedWind(landfallKt, lat, hoursOverLand) {
-    const l = Math.min(40, Math.max(36, Math.abs(lat)));
-    const f = (l - 36) / 4;
-    const alpha = 0.095 + f * (0.183 - 0.095);
-    const background = 26.7 + f * (29.6 - 26.7);
-    if(landfallKt<=background)return landfallKt;
-    const v0 = Math.max(background,0.9 * landfallKt);
-    if (hoursOverLand <= 0) return v0;
-    return Math.max(background, background + (v0 - background) * Math.exp(-alpha * hoursOverLand));
-  }
-  function taperWeakWind(vmax) {
-    // Below 34 kt the North Atlantic R34 geometry is outside its support.
-    // A tapered radial core restores only a coherent weak storm.
-    if (!(vmax > 0)) return 0;
-    return vmax >= 34 ? 1 : Math.max(0, Math.min(1, vmax / 34));
-  }
-  function windApplicable(e) {
-    return e.type === 'high_wind' || e.type === 'hurricane';
-  }
-  function exposureAt(e, leadHours, point, footprint) {
-    if (!windApplicable(e) || e.type === 'high_wind') return footprint;
-    const c = trackCenter(e, leadHours);
-    return footprint * (c.offTrack ? 0 : (c.vmax < 34 ? taperWeakWind(c.vmax) : 1));
-  }
-  function effectiveR34Extent(e, vmax, lat, theta, speed) {
-    const direct = tcEnvelopeRadius(vmax, lat, 34, theta, speed);
-    if (vmax >= 34) return direct;
-    // Below 34 kt, use the 34 kt radius shape at reduced physical extent.
-    return vmax > 0 ? direct * vmax / 34 : 0;
+    // Kaplan–DeMaria, as reported in Kaplan & DeMaria (2001), Eq. 3 and Table 2.
+    const north=Math.abs(lat)>37,alpha=north?.187:.095,initial=.9*landfallKt;
+    // Keep weak landfalls monotone when the empirical asymptote exceeds the initial wind.
+    const background=Math.min(north?29.6:26.7,initial);
+    return background+(initial-background)*Math.exp(-alpha*Math.max(0,hoursOverLand));
   }
   function scoreAdapter(score, baselineISI, scenarioISI) {
     const kappa=SCORE_ADAPTER.coefficients.kappa;
@@ -373,33 +342,20 @@
     const odds=Math.exp(shift);
     return score*odds/(1-score+score*odds);
   }
-  function trackCenter(e, leadHours) {
-    // Track points are 12-hour positions. validHours places the first point on the
-    // forecast clock; leadHours is the published window end.
-    if (!finite(leadHours) || leadHours < 0) {
-      throw new Error('Hurricane track needs a non-negative leadHours.');
+  function trackAt(e,leadHours){
+    if(!finite(leadHours)||leadHours<0)throw Error('Hurricane track needs a non-negative leadHours.');
+    const stamp=(leadHours-(e.validHours||0))/12,i=Math.floor(stamp);
+    if(i<0||i>=e.track.length)return {offTrack:true,lon:NaN,lat:NaN,vmax:0};
+    const a=e.track[i],b=e.track[Math.min(e.track.length-1,i+1)],t=i===e.track.length-1?0:stamp-i;
+    return {lon:a[0]+(b[0]-a[0])*t,lat:a[1]+(b[1]-a[1])*t,vmax:a[2]+(b[2]-a[2])*t};
+  }
+  function trackCenter(e,leadHours){
+    const c=trackAt(e,leadHours);
+    if(!c.offTrack&&e.landfallHours!=null&&leadHours>=e.landfallHours){
+      const landfall=trackAt(e,e.landfallHours);
+      if(!landfall.offTrack)c.vmax=Math.min(c.vmax,decayedWind(landfall.vmax,landfall.lat,leadHours-e.landfallHours));
     }
-    const stamp = Math.max(0, (leadHours - (e.validHours || 0)) / 12);
-    const i = Math.floor(stamp);
-    if (i >= e.track.length) {
-      return { offTrack: true, lon: NaN, lat: NaN, vmax: NaN };
-    }
-    const a = e.track[i];
-    const b = e.track[Math.min(e.track.length - 1, Math.max(0, i) + 1)];
-    const t = i >= e.track.length - 1 ? 0 : clamp(stamp - i, 0, 1);
-    const lat = a[1] * (1 - t) + b[1] * t;
-    let vmax = a[2] * (1 - t) + b[2] * t;
-    if (e.landfallHours != null && leadHours >= e.landfallHours) {
-      const at=clamp((e.landfallHours-(e.validHours||0))/12,0,e.track.length-1),k=Math.floor(at),a=e.track[k],b=e.track[Math.min(k+1,e.track.length-1)],fraction=at-k;
-      const landWind=a[2]+(b[2]-a[2])*fraction,landLat=a[1]+(b[1]-a[1])*fraction;
-      vmax=Math.min(vmax,decayedWind(landWind,landLat,leadHours-e.landfallHours));
-    }
-    if(vmax<=0)return {offTrack:true,lon:NaN,lat:NaN,vmax:0};
-    return {
-      lon: a[0] * (1 - t) + b[0] * t,
-      lat,
-      vmax
-    };
+    return c.vmax>0?c:{offTrack:true,lon:NaN,lat:NaN,vmax:0};
   }
   function timeProfile(e,leadHours){return activeHours(e,leadHours)/12;}
   function windDriver(mph,referenceMph=10) {
@@ -433,9 +389,7 @@
       return d >= 10 / KM_PER_DEG_LAT ? 0 : 0.7 * Math.exp(-Math.pow(d / (5 / KM_PER_DEG_LAT), 2));
     }
     if (e.type === 'hurricane') {
-      const storm = trackCenter(e, leadHours);
-      if (storm.offTrack) return 0;
-      return hurricaneResponse(e,storm,point,leadHours);
+      return stormField(stormSample(e,leadHours),point).windWeight;
     }
     const c = e.center;
     const dx = (point[0] - c[0]) * kmPerLon(c[1]);
@@ -447,15 +401,6 @@
       return Math.min(1, e.windMph > 0 ? Math.exp(-Math.pow(Math.hypot(along * P.windEllipseFactor, across) / e.radiusKm, 2)) : 0);
     }
     return Math.exp(-Math.pow(Math.hypot(dx, dy) / e.radiusKm, 2));
-  }
-  function hurricaneResponse(e, c, point,leadHours) {
-    const dx = (point[0] - c.lon) * kmPerLon(c.lat);
-    const dy = (point[1] - c.lat) * KM_PER_DEG_LAT;
-    const bearing = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
-    const motion=stormMotion(e,leadHours),startBearing=(motion.bearing+90+360)%360;
-    const theta = (startBearing - bearing + 360) % 360;
-    const d = Math.hypot(dx, dy);
-    return localHurricaneWind(e,leadHours,point)>0?1:0;
   }
   function outerEnvelope(d, r34) {
     if (d <= r34) return 1;
@@ -520,8 +465,11 @@
     let margin = (e.type === 'high_wind' && !e.windPath ? .5*e.radiusKm : 2*e.radiusKm) + 50;
     if (e.type === 'hurricane') {
       const strength = Math.max(...e.track.map(p => p[2]));
-      for (const p of e.track) for (const theta of [45, 135, 225, 315]) {
-        margin = Math.max(margin, tcRadius(strength, clamp(p[1], -75, 75), 34, theta), e.rainIn>0?hurricaneSupportRadius(strength):0);
+      for(const p of e.track){
+        const lat=clamp(p[1],0,75),sizingWind=Math.max(34,strength);
+        margin=Math.max(margin,1.5*science.atlanticStormParameters(sizingWind,lat).rmNmi*NMI_TO_KM);
+        for(const theta of [45,135,225,315])
+          margin=Math.max(margin,tcRadius(sizingWind,lat,34,theta),e.rainIn>0?hurricaneSupportRadius(strength):0);
       }
       margin += 50;
     }
@@ -594,53 +542,58 @@
     }
     return all;
   }
+  const CYCLONE_RAIN_SUPPORT_KM=500;
+  function stormRainProfile(e,vmax,h){
+    if(e.rainIn<=0||vmax<=0)return null;
+    const inland=e.landfallHours==null?null:h-e.landfallHours;
+    if(inland!==null&&inland>=0&&inland<=48){
+      const atLandfall=trackAt(e,e.landfallHours).vmax;
+      if(atLandfall>0){
+        const p=science.gaugeRcliperParameters(Math.max(34,atLandfall),inland);
+        // A bounded boundary-profile continuation for hypothetical weaker landfalls.
+        return {...p,scale:Math.min(1,atLandfall/34),boundaryContinuation:atLandfall<34};
+      }
+    }
+    const p=science.rcliperParameters(clamp(vmax,35,150));
+    return {...p,scale:Math.min(1,vmax/35),boundaryContinuation:vmax<35||vmax>150};
+  }
   function stormSample(e,h){
     const c=trackCenter(e,h);
     if(c.offTrack)return c;
-    const motion=stormMotion(e,h),weakScale=c.vmax<34?c.vmax/34:1;
-    const radii=[45,135,225,315].map(q=>tcRadius(c.vmax,c.lat,34,q,motion.speed)*weakScale);
-    const profile=e.rainIn>0?hurricaneRainProfile(c.vmax):null;
-    const rain=profile?{...profile,...science.rcliperParameters(c.vmax)}:null;
-    return {...c,motion,radii,rain,lonScale:kmPerLon(c.lat),windLimit:.85*Math.max(...radii)};
+    const motion=stormMotion(e,h),ref=Math.max(34,c.vmax),lat=clamp(c.lat,0,90);
+    const params=science.atlanticStormParameters(ref,lat,motion.speed),scale=c.vmax/ref;
+    const radiusScale=Math.sqrt(scale),core=params.rmNmi*NMI_TO_KM*radiusScale;
+    const radii=[45,135,225,315].map(q=>tcRadius(ref,lat,34,q,motion.speed));
+    return {...c,motion,params,scale,radiusScale,core,radii,rain:stormRainProfile(e,c.vmax,h),
+      lonScale:kmPerLon(c.lat),windLimit:Math.max(1.5*core,.85*Math.max(...radii)*radiusScale)};
   }
   function stormWindAt(c,r,dx,dy){
-    if(r>=c.windLimit)return 0;
+    if(r>=c.windLimit)return [0,0];
     const bearing=(Math.atan2(dx,dy)*180/Math.PI+360)%360,theta=(c.motion.bearing+90-bearing+360)%360;
-    if(r>=.85*quadrantInterp(c.radii,theta))return 0;
-    if(c.vmax>=34)return Math.min(c.vmax,tcWind(c.vmax,c.lat,r,theta,c.motion.speed));
-    const core=quadrantInterp(c.radii,r<1?c.motion.bearing+90:theta);
-    return core>0?Math.min(c.vmax,34)*(1-r/core):0;
+    const support=Math.max(1.5*c.core,.85*quadrantInterp(c.radii,theta)*c.radiusScale);
+    if(r>=support)return [0,0];
+    const p=c.params,ref=c.vmax/c.scale,radial=r/c.core;
+    const symmetric=(ref-p.a)*(radial<=1?radial:radial**(-p.x));
+    const speed=clamp((symmetric+p.a*Math.cos((theta-p.theta0)*Math.PI/180))*c.scale,0,c.vmax);
+    const weight=c.scale*smoothstep(support,.75*support,r);
+    return [speed,weight];
   }
   function stormCovers(c,point){
     const dx=(point[0]-c.lon)*c.lonScale,dy=(point[1]-c.lat)*KM_PER_DEG_LAT,r=Math.hypot(dx,dy);
-    // The tapered R-CLIPER profile is positive strictly inside its finite support.
-    return (c.rain&&r<c.rain.supportKm)||stormWindAt(c,r,dx,dy)>0;
+    return (c.rain&&r<CYCLONE_RAIN_SUPPORT_KM)||stormWindAt(c,r,dx,dy)[1]>0;
   }
   function stormField(c,point){
-    if(!c||c.offTrack)return {windKt:0,rainMmH:0};
+    if(!c||c.offTrack)return {windKt:0,windWeight:0,rainMmH:0};
     const dx=(point[0]-c.lon)*c.lonScale,dy=(point[1]-c.lat)*KM_PER_DEG_LAT,r=Math.hypot(dx,dy),p=c.rain;
-    const windKt=stormWindAt(c,r,dx,dy);
+    const [windKt,windWeight]=stormWindAt(c,r,dx,dy);
     let rainMmH=0;
-    if(p&&r<p.supportKm){
+    if(p&&r<CYCLONE_RAIN_SUPPORT_KM){
       const daily=r<=p.rmKm?p.t0InDay+(p.tmInDay-p.t0InDay)*r/p.rmKm:p.tmInDay*Math.exp(-(r-p.rmKm)/p.reKm);
-      rainMmH=(daily*25.4/24)*(r>p.coreKm?smoothstep(p.supportKm,p.coreKm,r):1);
+      rainMmH=(daily*25.4/24)*p.scale*smoothstep(CYCLONE_RAIN_SUPPORT_KM,p.rmKm,r);
     }
-    return {windKt,rainMmH};
+    return {windKt,windWeight,rainMmH};
   }
-  function hurricaneRainProfile(vmax){
-    if(!(vmax>=35&&vmax<=150))return null;
-    const p=science.rcliperParameters(vmax);
-    // Tuleya et al. (2007) fit the radial profile within 500 km. R-CLIPER's
-    // Table 2 exponential stays positive, so this cutoff belongs to this app.
-    const supportKm=500;
-    const coreKm=Math.min(p.rmKm,.5*supportKm);
-    return {supportKm,coreKm};
-  }
-  function hurricaneSupportRadius(vmax) {
-    const profile=hurricaneRainProfile(vmax);
-    return profile?profile.supportKm:0;
-  }
-  const SCORE_RAIN={startMm:2.54,fullMm:6.35,windowHours:24};
+  function hurricaneSupportRadius(vmax){return vmax>0?CYCLONE_RAIN_SUPPORT_KM:0;}
   function affineCenter(grid, x, y) {
     // GDAL affine order: a,b,c,d,e,f => x' = ax + by + c, y' = dx + ey + f.
     // x,y are native pixel indices. Cell centres are x + 0.5, y + 0.5.
@@ -682,8 +635,7 @@
     let rainDomainHours=0;
     if(e&&!burn)for(const cell of selected) {
       const first=weatherAt(cell.i,0);if(!first)continue;
-      let baseFFMC=first.initialFFMC??85,scenarioFFMC=baseFFMC,totalRain=0;
-      let windFFMC=baseFFMC,addedRain=[],lastAddedRain=0;
+      let baseFFMC=first.initialFFMC??85,scenarioFFMC=baseFFMC;
       const zeroDriver=cell.diagnostic===true||e.type==='high_wind'&&e.windMph===0;
       const target=e.type==='high_wind'?windTarget(e,cell.p):null;
       for(let h=1;h<=maxLead;h++) {
@@ -693,9 +645,9 @@
         const backgroundRain=weather.rainMm??0;if(!finite(backgroundRain)||backgroundRain<0)throw Error('Hourly background rain must be nonnegative mm.');
         const active=Math.max(0,Math.min(h,e.startH+e.durationH)-Math.max(h-1,e.startH));
         const storm=e.type==='hurricane'?stormAt(h-.5):null,field=storm?stormField(storm,cell.p):null;
-        const weight=storm?+(field.windKt>0):e.type==='high_wind'&&e.windPath?(cell.footprint??0):footprintAt(e,h-.5,cell.p);
+        const weight=storm?field.windWeight:e.type==='high_wind'&&e.windPath?(cell.footprint??0):footprintAt(e,h-.5,cell.p);
         const blend=clamp(weight*active,0,1);
-        let u=uMs,v=vMs,rain=backgroundRain,rainAdded=0;
+        let u=uMs,v=vMs,rain=backgroundRain;
         if(e.type==='high_wind'&&!zeroDriver){
           const speed=e.windMph*.44704;[u,v]=science.blendWindVectors(uMs,vMs,speed*target[0],speed*target[1],blend);
         }else if(e.type==='hurricane'&&active>0){
@@ -705,18 +657,13 @@
             const tx=r>0?-dy/r:0,ty=r>0?dx/r:0;
             const speed=field.windKt*KNOT_TO_MPS;
             [u,v]=science.blendWindVectors(uMs,vMs,speed*tx,speed*ty,blend);
-            if(e.rainIn>0){rainAdded=field.rainMmH*active;rain+=rainAdded;}
-            if(center.vmax<35||center.vmax>150)rainDomainHours++;
+            rain+=field.rainMmH*active;
+            if(center.rain?.boundaryContinuation&&field.rainMmH>0)rainDomainHours++;
           }
         }
         if((e.type==='heavy_rain'||e.type==='thunderstorm')&&active>0)rain+=e.rainIn*25.4*weight*active/e.durationH;
         baseFFMC=science.hourlyFFMC(baseFFMC,tempC,rhPct,Math.hypot(uMs,vMs)*3.6,backgroundRain,1);
         scenarioFFMC=science.hourlyFFMC(scenarioFFMC,tempC,rhPct,Math.hypot(u,v)*3.6,rain,1);
-        if(e.type==='hurricane'){
-          windFFMC=science.hourlyFFMC(windFFMC,tempC,rhPct,Math.hypot(u,v)*3.6,backgroundRain,1);
-          addedRain.push(rainAdded);lastAddedRain=rainAdded;
-        }
-        totalRain+=rain;
         const index=wins.findIndex(win=>win.leadHours===h);if(index<0)continue;
         if(zeroDriver&&scoreBridge){
           out[index].baseline[cell.i]=science.initialSpreadIndex(baseFFMC,Math.hypot(uMs,vMs)*3.6,false);
@@ -726,23 +673,11 @@
           scenario[index][cell.i]=publishedValue;delta[index][cell.i]=Number.isNaN(publishedValue)?NaN:0;
           continue;
         }
-        if(e.type==='hurricane'){
-          const noWind=storm.offTrack||storm.vmax<34||field.windKt===0;
-          const noRain=field.rainMmH===0;
-          if(noWind&&noRain)continue;
-        }
         const b=science.initialSpreadIndex(baseFFMC,Math.hypot(uMs,vMs)*3.6,false),a=science.initialSpreadIndex(scenarioFFMC,Math.hypot(u,v)*3.6,false);
         out[index].baseline[cell.i]=b;out[index].scenario[cell.i]=a;out[index].delta[cell.i]=a-b;
         if(scoreBridge){
           const publishedValue=wins[index].values[cell.i];
-          let scoreISI=a;
-          if(e.type==='hurricane'){
-            const windOnly=science.initialSpreadIndex(windFFMC,Math.hypot(u,v)*3.6,false);
-            const rain24=addedRain.slice(-SCORE_RAIN.windowHours).reduce((sum,v)=>sum+v,0);
-            const rainShare=lastAddedRain>0?smoothstep(SCORE_RAIN.startMm,SCORE_RAIN.fullMm,rain24):0;
-            scoreISI=windOnly+rainShare*(a-windOnly);
-          }
-          const r=finite(publishedValue)?scoreAdapter(publishedValue,b,scoreISI):Object.freeze({baseline:NaN,scenario:NaN,delta:NaN,response:0,label:SCORE_ADAPTER.name});
+          const r=finite(publishedValue)?scoreAdapter(publishedValue,b,a):Object.freeze({baseline:NaN,scenario:NaN,delta:NaN,response:0,label:SCORE_ADAPTER.name});
           published[index][cell.i]=r.baseline;
           scenario[index][cell.i]=e.type==='heavy_rain'&&e.area&&finite(publishedValue)?
             publishedValue+(cell.cover??0)*(r.scenario-publishedValue):r.scenario;
@@ -764,9 +699,6 @@
         const exposure=(cell.footprint??0)*e.coverage*(activeHours(e,w.leadHours)/12);
         const shift=LIGHTNING_DEMO.maximumLogOdds*exposure*Math.exp(-e.rainIn/LIGHTNING_DEMO.rainScaleIn);
         scenario[wi][cell.i]=shiftOdds(scenario[wi][cell.i],shift);
-      }else if(e.type==='hurricane'){
-        const storm=stormAt(w.leadHours-.5),field=stormField(storm,cell.p);
-        if(storm.offTrack||storm.vmax<34||field.windKt===0&&field.rainMmH===0)scenario[wi][cell.i]=source;
       }
       delta[wi][cell.i]=scenario[wi][cell.i]-source;
     }
@@ -858,7 +790,6 @@
     areaAt,
     activeCellIndices,
     hurricaneSupportRadius,
-    scoreRain:SCORE_RAIN,
     metadata: METADATA,
     parameters: P
   };

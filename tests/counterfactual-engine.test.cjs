@@ -177,49 +177,35 @@ test('local zero-driver and out-of-window footprints stay smaller than the full 
  assert.ok(dry.footprint.cells>0&&dry.footprint.cells<1600);
  assert.ok(dry.scoreSpan>0);
 });
-test('postcoast strength uses one coherent R34-scale radius with no flat convective support',()=>{
- const input=make([12],[.4,.4,.4,.4]);
- const coast=model.tcRadius(100,30,34,45);
- const weak={...model.defaults('hurricane',[-96,38]),track:[[-96,38,34],[-96,38,34]],rainIn:0,startH:0,durationH:12};
- const weaker={...weak,track:[[-96,38,20],[-96,38,20]]};
- assert.ok(model.tcRadius(100,38,34,45)>model.tcRadius(20,38,34,45));
- const far=model.run({...input,event:{...weak,center:[-120,38]}});
- assert.equal(far.footprint.cells,0);
- assert.ok(coast>0&&coast<1000);
- assert.equal(model.footprint(weak,.5,[-96.025,38.025]),model.footprint(weak,.5,[-96.025,38.025]));
+test('34 kt is a wind-radius reporting threshold, with continuous score response on both sides',()=>{
+ const input=make([12],[.25,.25,.25,.25]);
+ input.project=()=>[-95.6,30];
+ const score=v=>run('hurricane',{track:[[-96,30,v],[-96,30,v]],rainIn:0,startH:0,durationH:12},input).score.delta[0][0];
+ assert.ok(score(25)>0);
+ assert.ok(score(33.99)>score(25));
+ assert.ok(Math.abs(score(34.01)-score(33.99))<.001);
+ assert.equal(score(0),0);
+ assert.equal(model.tcRadius(25,30,64,45),0);
 });
-test('wholly weak cyclone tracks retain exact published scores with a bounded local wind diagnostic',()=>{
- const input=make([12],[.2,.4,.6,.8]);
- const weak={...model.defaults('hurricane',[-96,30]),track:Array.from({length:2},()=>[-96,30,20]),rainIn:0,startH:0,durationH:12};
- const near=model.run({...input,event:{...weak,center:[-96,30]}});
- for(const [wi,w] of near.windows.entries())for(let i=0;i<4;i++){
-  assert.equal(w.scenario[i],w.baseline[i]);
-  assert.equal(near.score.scenario[wi][i],input.windows[wi].values[i]);
-  assert.equal(near.score.delta[wi][i],0);
- }
- const elsewhere=model.run({...input,event:{...weak,center:[-120,38]}});
- assert.equal(elsewhere.footprint.cells,0);
- assert.match(model.metadata.weakStorm,/bounded diagnostic/);
+test('earlier rain affects the end-window score after the cyclone weakens and rain forcing ends',()=>{
+ const input=make([12],[.25,.25,.25,NaN]);input.project=()=>[-95.6,30];
+ const track=[[-96,30,52],[-96,30,20]];
+ const e={track,startH:0,durationH:6,landfallHours:0};
+ const dry=run('hurricane',{...e,rainIn:0},input);
+ const wet=run('hurricane',{...e,rainIn:1},input);
+ assert.ok(model.trackCenter(event('hurricane',e),11.5).vmax<34);
+ assert.ok(wet.score.delta[0][0]<0&&wet.score.scenario[0][0]<dry.score.scenario[0][0]);
+ assert.deepEqual(wet.score.published[0],input.windows[0].values);
+ assert.ok(Number.isNaN(wet.score.delta[0][3]));
 });
-test('tapered cyclone rain remains separate from conservative published-score support',()=>{
+test('cyclone rain tapers inside its finite support and preserves the published score beyond it',()=>{
  const grid={width:1,height:1,transform:[5000,0,-8000000,0,-5000,3235000]};
  const window={leadHours:12,targetTime:new Date(Date.UTC(2026,10,27,12)).toISOString(),values:new Float32Array([.22])};
  const project=(x,y)=>[x/100000,y/100000];
- const base={...model.defaults('hurricane',[-80,29]),center:[-80,29],rainIn:1,track:[[-80,29,80],[-80,29,80]],startH:0,durationH:12};
- const inputFor=lat=>({grid:{...grid,transform:[5000,0,-8002500,0,-5000,lat*100000+2500]},windows:[window],project});
- const core=model.run({...inputFor(29),event:base}),outer=model.run({...inputFor(32.2),event:base});
- assert.ok(core.windows[0].delta[0]<0);
- assert.ok(core.score.delta[0][0]<0);
- assert.ok(outer.windows[0].delta[0]<0);
- assert.equal(outer.score.scenario[0][0],window.values[0]);
- assert.equal(outer.score.delta[0][0],0);
-});
-test('cyclone rain has explicit domain endpoints and Tuleya-aligned score ramp',()=>{
- assert.equal(model.hurricaneSupportRadius(80),500);
- assert.equal(model.hurricaneSupportRadius(34),0);
- assert.deepEqual({...model.scoreRain},{startMm:2.54,fullMm:6.35,windowHours:24});
- assert.match(model.metadata.hurricaneScore,/not a validated fire threshold/);
- const input=make([12],[.4,.4,.4,.4]);
- const storm={...model.defaults('hurricane',[-96,38]),track:[[-96,38,80],[-96,38,80]],rainIn:1,startH:0,durationH:12};
- assert.ok(model.run({...input,event:storm}).score.scenario[0][0]<input.windows[0].values[0]);
+ const event={...model.defaults('hurricane',[-80,29]),rainIn:1,track:[[-80,29,80],[-80,29,80]],startH:0,durationH:12};
+ const runAt=lat=>model.run({grid:{...grid,transform:[5000,0,-8002500,0,-5000,lat*100000+2500]},windows:[window],project,event});
+ const changes=[29,32.2,33.4,33.6].map(lat=>runAt(lat).score.delta[0][0]);
+ assert.ok(changes[0]<changes[1]&&changes[1]<changes[2]&&changes[2]<0);
+ assert.equal(changes[3],0);
+ assert.equal(model.hurricaneSupportRadius(0),0);
 });

@@ -18,8 +18,9 @@
   const polygons=[];
   for(const feature of geojson.features||[]){const g=feature.geometry;if(g?.type==='Polygon')polygons.push(g.coordinates);else if(g?.type==='MultiPolygon')polygons.push(...g.coordinates);}
   const segments=polygons.flatMap(poly=>poly.flatMap(ring=>ring.slice(1).map((b,i)=>[ring[i],b])));
-  return point=>{
-   const land=polygons.some(poly=>inside(poly[0],point)&&!poly.slice(1).some(hole=>inside(hole,point))),kx=111.32*Math.max(.01,Math.cos(point[1]*Math.PI/180)),ky=110.57;
+  const isLand=point=>polygons.some(poly=>inside(poly[0],point)&&!poly.slice(1).some(hole=>inside(hole,point)));
+  const classify=point=>{
+   const land=isLand(point),kx=111.32*Math.max(.01,Math.cos(point[1]*Math.PI/180)),ky=110.57;
    let distanceKm=Infinity;
    for(const [a,b] of segments){
     const ax=(a[0]-point[0])*kx,ay=(a[1]-point[1])*ky,dx=(b[0]-a[0])*kx,dy=(b[1]-a[1])*ky,t=Math.max(0,Math.min(1,-(ax*dx+ay*dy)/(dx*dx+dy*dy||1)));
@@ -27,40 +28,32 @@
    }
    return {land,distanceKm};
   };
+  classify.isLand=isLand;
+  return classify;
  }
-function weakenTrack(track,vmax,classify=()=>({land:false,distanceKm:Infinity}),{manual=false}={}){
- const environment=p=>classify(p.slice(0,2));
-  const dissipate=wind=>wind<5?0:wind;
-  // One continuous coastal taper over 115 km; the same dimensionless radius
-  // remains monotone for weak and strong storm sections.
-  const landAttenuation=(site,hours)=>Math.exp(-.19*hours-Math.max(0,site.distanceKm||0)/115);
-  let wind=vmax,overLand=false;return track.map((point,i)=>{
-   const site=environment(point);
-   if(!i&&site.land){overLand=true;wind*=landAttenuation(site,1);}
-   if(i){const a=track[i-1];for(let hour=0;hour<12;hour++){
-    const t=(hour+.5)/12,position=[a[0]+(point[0]-a[0])*t,a[1]+(point[1]-a[1])*t],coast=classify(position);
-    if(coast.land){
-    if(!overLand)wind*=.9;
-     wind*=Math.exp(-(.14+.12*(1-Math.exp(-Math.max(0,coast.distanceKm||0)/85))));
-    }else wind*=Math.exp(-(.002+.016*Math.exp(-Math.max(0,coast.distanceKm)/60)));
-    overLand=coast.land;
+ function firstLandfall(track,classify,firstHour=0){
+  const isLand=classify.isLand||((point)=>classify(point).land);
+  if(isLand(track[0].slice(0,2)))return firstHour;
+  for(let i=1;i<track.length;i++){
+   const a=track[i-1],b=track[i],at=t=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
+   for(let k=1;k<=48;k++){
+    if(!isLand(at(k/48)))continue;
+    let low=(k-1)/48,high=k/48;
+    for(let j=0;j<9;j++){const mid=(low+high)/2;if(isLand(at(mid)))high=mid;else low=mid;}
+    return firstHour+12*(i-1+high);
    }
-    if(site.land)wind=Math.min(wind,vmax*landAttenuation(site,0));
-    else if(manual&&!overLand)wind=point[2];
-   }
-   wind=dissipate(manual?Math.min(wind,point[2]):wind);
-   return [point[0],point[1],wind];
-  });
+  }
+  return null;
  }
 
- function apply(event,recipe=groups[event.type][defaultIndex[event.type]],classify){
+ function apply(event,recipe=groups[event.type][defaultIndex[event.type]]){
   const {vmax,...drivers}=recipe[1],next={...event,...drivers,startH:0,durationH:24};
-  if(vmax!=null){next.cyclonePresetKt=vmax;next.track=weakenTrack(event.track,vmax,classify);}
+  if(vmax!=null){next.cyclonePresetKt=vmax;next.track=event.track.map(([lon,lat])=>[lon,lat,vmax]);}
   return next;
  }
  function matches(event,recipe){return Object.entries(recipe[1]).every(([key,value])=>Math.abs((key==='vmax'?(event.cyclonePresetKt??event.track?.[0]?.[2]):event[key])-Number(value))<1e-8);}
  // The shadow is a visual envelope, independent of track length or other points' wind.
  function shadowRadius(vmaxKt){return 2+Math.max(0,vmaxKt)*.9+6*Math.min(1,Math.max(0,vmaxKt)/10);}
- const api={groups,defaultIndex,coastIndex,weakenTrack,apply,matches,shadowRadius};
+ const api={groups,defaultIndex,coastIndex,firstLandfall,apply,matches,shadowRadius};
  if(typeof module==='object'&&module.exports)module.exports=api;else root.FirePresets=api;
 })(typeof window==='undefined'?globalThis:window);
