@@ -82,7 +82,8 @@
   function invalidate(text='Parameters updated. Run to refresh the comparison.') {
     token++;state.result=null;features=[];geoKey='';resultIndex=null;clearCell();if(output)output.hidden=true;
     if($('cf-run'))$('cf-run').disabled=false;
-    S()?.map?.getSource('cf-result')?.setData(fc([]));message(text);paint();
+    S()?.map?.getSource('cf-result')?.setData(fc([]));message(text);
+    if(S()?.map)paintResultTexture(S().map);paint();
   }
   function publicEvent(value){
     if(state.mode!=='everyone')return value;
@@ -213,8 +214,8 @@
       for(let i=0;i<mask.length;i++){
         const signed=mask[i]?inside[i]-.5:.5-outside[i],x=i%width-width/2,y=Math.floor(i/width)-height/2;
         const edge=FireMotion.contour(signed,x,y,key,max),fold=FireMotion.interiorContour(signed,x,y,key,max,Math.min(1,max*.035));
-        const distance=signed>=max-.5?signed:edge+fold-signed,core=distance>0,strength=core?.25+.75*Math.min(1,distance/max):Math.max(0,1+distance/Math.max(3,max*.3))*.16;
-        if(strength)image.data.set(FireArea.pixel(e.type,strength,intensity,core),i*4);
+        const depth=signed>=max-.5?signed+.5:edge+fold-signed+.5;
+        if(depth>.5)image.data.set(FireArea.pixel(e.type,depth,intensity,mask[i]===1),i*4);
       }
       return image;
     });
@@ -429,7 +430,7 @@
       let result;try{result=await window.FireScenarioPreview.run(input);}catch(error){window.FireScenarioPreviewFailure=error.message;state.bridgeError=error.message;console.info('Scenario preview',error.message);}
       if(!result)result={available:false,reason:'Scores unavailable',...(!researchContext?{missingPhysicalFields:true}:{}),windows:windows.map(w=>({...w,publishedBaseline:new Float32Array(w.values),baseline:new Float32Array(w.values),scenario:new Float32Array(w.values).fill(NaN),delta:new Float32Array(w.values).fill(NaN)})),footprint:{indices:[]},scoreSpan:0,span:0};
       if(id!==token||!state.open||S().manifest!==m)return null;
-      grid=descriptor;state.result=result;state.release=m.release_id;let index=result.windows.findIndex(w=>w.leadHours===S().active.run.lead_hours);if(index<0)index=0;state.windowIndex=index;state.view=result.available?'scenario':'baseline';if(!researchContext&&S().active.run.lead_hours!==result.windows[index].leadHours)await S().select(result.windows[index].leadHours);if(id!==token||!state.open)return null;installLayers();S().map.getSource('cf-result').setData(fc([]));renderResult();drawResult();panel.scrollTop=Math.max(0,(output.offsetTop||0)-70);message(result.available?'Scenario ready':'',result.available?'success':'');return result;
+      grid=descriptor;state.result=result;state.release=m.release_id;let index=result.windows.findIndex(w=>w.leadHours===S().active.run.lead_hours);if(index<0)index=0;state.windowIndex=index;state.view=result.available?'scenario':'baseline';if(!researchContext&&S().active.run.lead_hours!==result.windows[index].leadHours)await S().select(result.windows[index].leadHours);if(id!==token||!state.open)return null;installLayers();S().map.getSource('cf-result').setData(fc([]));renderResult();drawResult();panel.scrollTop=Math.max(0,(output.offsetTop||0)-70);message(result.available?(result.scoreSpan>0?'Scenario ready':'No score change in this window'):'',result.available?'success':'');return result;
     }catch(e){if(id===token){state.result=null;output.hidden=true;paint();message(e.message,'error');}return null;}finally{if(id===token&&$('cf-run')){$('cf-run').disabled=false;paint();}}
   }
   function frameEvent(){

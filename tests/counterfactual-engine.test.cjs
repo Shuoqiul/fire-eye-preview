@@ -16,7 +16,7 @@ test('dry lightning increases score mildly while wet thunder retains a native ra
  assert.ok(wet.score.delta[0][0]<0);
 });
 test('burn demo preserves published values and applies documented age, fraction and timing by cell',()=>{
- const area={width:2,height:2,bounds:[-96,37.8,-95.8,38.2],mask:[1,1,1,1]},input=make([12,24,36],[.2,.4,NaN,.8]);
+ const area={width:48,height:48,bounds:[-96,37.85,-95.95,38.15],mask:Array(48*48).fill(1)},input=make([12,24,36],[.2,.4,NaN,.8]);
  const base={area,treatedFraction:.6,ageYears:8,startH:12,durationH:24};
  const r=run('prescribed_burn',base,input);
  assert.ok(r.available&&r.score.available);assert.equal(r.treatmentStatus,'illustrative');
@@ -32,6 +32,20 @@ test('burn demo preserves published values and applies documented age, fraction 
  }
  const noTreatment=run('prescribed_burn',{...base,treatedFraction:0},input);
  assert.equal(noTreatment.scoreSpan,0);
+});
+test('painted rain and burn taper the score at the first inside cell',()=>{
+ const bounds=[-96.4,37.7,-95.6,38.3],width=64,height=64;
+ const mask=Array.from({length:width*height},(_,i)=>+(i%width>=12&&i%width<52&&Math.floor(i/width)>=12&&Math.floor(i/width)<52));
+ const points=[[-96.24375,38],[-96,38],[-96.26875,38],[-96,38.05]];
+ const input={...make([12],[.25,.25,.25,NaN]),grid:{width:4,height:1,transform:[5000,0,0,0,-5000,0]},
+  project:x=>points[Math.floor(x/5000)]};
+ for(const type of ['heavy_rain','prescribed_burn']){
+  const r=run(type,{area:{width,height,bounds,mask},rainIn:1,treatedFraction:.6,startH:0,durationH:24},input);
+  const [edge,core,outside,missing]=r.score.delta[0];
+  assert.ok(core<0&&edge<0&&Math.abs(edge)<.10*Math.abs(core),type);
+  assert.equal(outside,0);assert.ok(Number.isNaN(missing));
+  assert.deepEqual(r.score.published[0],input.windows[0].values);
+ }
 });
 test('dry and wet thunder expose score and discovery values in every window',()=>{
  for(const rainIn of [0,1]){const d=run('thunderstorm',{rainIn,dry:rainIn===0,coverage:.4,startH:0,durationH:12});assert.equal(d.discovery.coverage,.4);assert.equal(d.discovery.rainIn,rainIn);assert.ok(Number.isFinite(d.discovery.holdoverAtScenarioDailyRain));for(const w of d.windows){assert.ok(Number.isFinite(w.summary.scenarioScore));assert.ok(Number.isFinite(w.summary.changeScore));assert.ok(w.summary.score.available);}}

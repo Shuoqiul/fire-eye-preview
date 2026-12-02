@@ -2,6 +2,7 @@
 /* Native-unit hourly process diagnostics; published model references stay immutable. */
 (function (root) {
   const science=typeof module==='object'&&module.exports?require('./counterfactual-methods.js'):root.FireMethods;
+  const areaGeometry=typeof module==='object'&&module.exports?require('./counterfactual-area-geometry.js'):root.FireAreaGeometry;
   const TYPES = ['hurricane', 'thunderstorm', 'high_wind', 'heavy_rain', 'prescribed_burn'];
   const KM_PER_DEG_LAT = 110.57;
   const KM_PER_DEG_LON = 111.32;
@@ -170,15 +171,25 @@
   function areaField(area){
     if(areaFields.has(area))return areaFields.get(area);
     const w=area.width,h=area.height,d=Float32Array.from(area.mask,v=>v?10000:0);
-    // Boundary is outside the painted shape; two chamfer passes retain holes.
-    for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x;if(!area.mask[i])continue;d[i]=Math.min(d[i],x?d[i-1]+1:1,y?d[i-w]+1:1,x&&y?d[i-w-1]+1.414:10000);}
-    for(let y=h-1;y>=0;y--)for(let x=w-1;x>=0;x--){const i=y*w+x;if(area.mask[i])d[i]=Math.min(d[i],x<w-1?d[i+1]+1:1,y<h-1?d[i+w]+1:1,x<w-1&&y<h-1?d[i+w+1]+1.414:10000);}
-    const maximum=Math.max(1,...d);for(let i=0;i<d.length;i++)d[i]=area.mask[i]?.15+.85*Math.min(1,d[i]/maximum):0;
-    areaFields.set(area,d);return d;
+    // Use eight-neighbor inward distance: holes and indentations remain boundaries.
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const i=y*w+x;if(!area.mask[i])continue;
+      d[i]=Math.min(d[i],x?d[i-1]+1:1,y?d[i-w]+1:1,x&&y?d[i-w-1]+Math.SQRT2:10000,
+        x+1<w&&y?d[i-w+1]+Math.SQRT2:10000);
+    }
+    for(let y=h-1;y>=0;y--)for(let x=w-1;x>=0;x--){
+      const i=y*w+x;if(!area.mask[i])continue;
+      d[i]=Math.min(d[i],x+1<w?d[i+1]+1:1,y+1<h?d[i+w]+1:1,
+        x+1<w&&y+1<h?d[i+w+1]+Math.SQRT2:10000,x&&y+1<h?d[i+w-1]+Math.SQRT2:10000);
+    }
+    const field={depth:d,max:d.reduce((m,v)=>Math.max(m,v),1)};areaFields.set(area,field);return field;
   }
-  function areaAt(area,point){
+  function areaAt(area,point,taper=false){
     const b=area.bounds,x=(point[0]-b[0])/(b[2]-b[0])*area.width,y=(mercY(point[1])-mercY(b[3]))/(mercY(b[1])-mercY(b[3]))*area.height;
-    return x<0||y<0||x>=area.width||y>=area.height?0:areaField(area)[Math.floor(y)*area.width+Math.floor(x)];
+    if(x<0||y<0||x>=area.width||y>=area.height)return 0;
+    const field=areaField(area),d=field.depth[Math.floor(y)*area.width+Math.floor(x)];
+    if(!(d>0))return 0;
+    return taper?areaGeometry.profile(d):.15+.85*d/field.max;
   }
   function normalize(event) {
     if (!event || typeof event !== 'object' || !TYPES.includes(event.type)) {
@@ -395,13 +406,26 @@
     return science.windLogRatio(mph*1.609344,referenceMph*1.609344);
   }
   function activeHours(e,leadHours){return Math.max(0,Math.min(leadHours,e.startH+e.durationH)-Math.max(leadHours-12,e.startH));}
+  const windCorridors=new WeakMap();
+  function windCorridorDistance(e,point){
+    let corridor=windCorridors.get(e);
+    if(!corridor){
+      const anchor=e.windPath[Math.floor(e.windPath.length/2)],scale=40075.016686*Math.cos(anchor[1]*Math.PI/180);
+      const world=p=>[(p[0]-anchor[0])/360*scale,(mercY(p[1])-mercY(anchor[1]))*scale];
+      corridor={world,path:e.windPath.map(world)};windCorridors.set(e,corridor);
+    }
+    const [x,y]=corridor.world(point),path=corridor.path;
+    let best=Infinity;
+    for(let i=1;i<path.length;i++){
+      const a=path[i-1],b=path[i],dx=b[0]-a[0],dy=b[1]-a[1];
+      const t=clamp(((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy||1),0,1);
+      best=Math.min(best,Math.hypot(x-a[0]-dx*t,y-a[1]-dy*t));
+    }
+    return best;
+  }
   function footprintAt(e, leadHours, point) {
     if(e.area){const f=areaAt(e.area,point);return activeHours(e,leadHours)>0?f:0;}
-    if(e.type==='high_wind'&&e.windPath){
-      let nearest=Infinity;const k=kmPerLon(point[1]);
-      for(let i=1;i<e.windPath.length;i++){const a=e.windPath[i-1],b=e.windPath[i],ax=(a[0]-point[0])*k,ay=(a[1]-point[1])*KM_PER_DEG_LAT,dx=(b[0]-a[0])*k,dy=(b[1]-a[1])*KM_PER_DEG_LAT,t=clamp(-(ax*dx+ay*dy)/(dx*dx+dy*dy||1),0,1);nearest=Math.min(nearest,Math.hypot(ax+t*dx,ay+t*dy));}
-      return Math.exp(-Math.LN2*Math.pow(nearest/e.radiusKm,2));
-    }
+    if(e.type==='high_wind'&&e.windPath)return smoothstep(e.radiusKm,0,windCorridorDistance(e,point));
     if (e.type === 'prescribed_burn') {
       if (!Number.isFinite(leadHours)) return 0;
       if (inside(e.polygon, point[0], point[1])) return 1;
@@ -493,7 +517,7 @@
       y0 = Math.min(y0, p[1]);
       y1 = Math.max(y1, p[1]);
     }
-    let margin = (e.type === 'high_wind' ? .5*e.radiusKm : 2*e.radiusKm) + 50;
+    let margin = (e.type === 'high_wind' && !e.windPath ? .5*e.radiusKm : 2*e.radiusKm) + 50;
     if (e.type === 'hurricane') {
       const strength = Math.max(...e.track.map(p => p[2]));
       for (const p of e.track) for (const theta of [45, 135, 225, 315]) {
@@ -505,7 +529,7 @@
     const lonMargin = margin / Math.max(0.2, Math.cos(clamp((y0 + y1) / 2, -75, 75) * Math.PI / 180));
     return { x0: x0 - lonMargin, x1: x1 + lonMargin, y0: y0 - margin, y1: y1 + margin };
   }
-  function activeCellIndices(e, wins, grid, project) {
+  function activeCellIndices(e, wins, grid, project, stormAt) {
     if (!e) {
       return wins.length ? allGridCells(grid, wins) : [];
     }
@@ -519,7 +543,9 @@
         if(!wins.some(w=>Number.isFinite(w.values[i])))continue;
         const p=project(t[0]*(col+.5)+t[1]*(row+.5)+t[2],t[3]*(col+.5)+t[4]*(row+.5)+t[5]);
         if(!validPoint(p))throw Error('Project must return valid [lon,lat] points.');
-        if(pointInRegion(p[0],p[1],region)&&(e.area?areaAt(e.area,p)>0:inside(e.polygon,p[0],p[1])))selected.push({i,p});
+        if(!pointInRegion(p[0],p[1],region))continue;
+        const cover=e.area?areaAt(e.area,p,true):+inside(e.polygon,p[0],p[1]);
+        if(cover>0)selected.push({i,p,cover});
       }
       return selected;
     }
@@ -530,6 +556,10 @@
     const maximum = Math.max(...wins.map(w => w.leadHours));
     const first = Math.max(0, e.startH);
     const last = Math.min(maximum, e.startH + e.durationH);
+    const stormFrames=[];
+    if(e.type==='hurricane')for(let t=first+.05;t<last;t+=.1){
+      const frame=stormAt(t);if(!frame.offTrack)stormFrames.push(frame);
+    }
     const diagnostic=e.area?e:{...e,startH:0,durationH:12,windMph:Math.max(27,e.windMph||1),radiusKm:e.type==='heavy_rain'?20:e.type==='thunderstorm'?40:e.radiusKm,rainIn:Math.max(1,e.rainIn||1),coverage:Math.max(.1,e.coverage||.1)};
     const selected = [];
     for (let row = 0; row < grid.height; row++) for (let col = 0; col < grid.width; col++) {
@@ -540,19 +570,19 @@
       if (!validPoint(p)) throw new Error('Project must return valid [lon,lat] points.');
       if (!pointInRegion(p[0], p[1], region)) continue;
       if(e.type === 'hurricane') {
-        const f = stormFootprint(e, wins, p);
-        if (f > 0) selected.push({ i,p });
+        if(stormFrames.some(frame=>stormCovers(frame,p)))selected.push({i,p});
       } else if(e.area){
         const f=areaAt(e.area,p);
-        if(f>=P.footprintThreshold)selected.push({i,p,footprint:f,diagnostic:zeroDriver||!active});
+        if(f>=P.footprintThreshold)selected.push({i,p,footprint:f,cover:areaAt(e.area,p,true),diagnostic:zeroDriver||!active});
       } else {
         // Active hourly samples exclude requested time outside a published
         // forecast window. Diagnostic selection uses local dummy geometry;
         // the native forcing loop retains the real event parameters.
         let f=0;
         const select=!positiveSelect?e:diagnostic,start=positiveSelect?0:first,end=positiveSelect?12:last;
-        for(let h=start;h<end;h++) f=Math.max(f,footprintAt(select,h+.5,p));
-        if(f>=.01)selected.push({i,p,footprint:f,diagnostic:zeroDriver||!active});
+        if(select.type==='high_wind'&&select.windPath){if(start<end)f=footprintAt(select,start+.5,p);}
+        else for(let h=start;h<end;h++)f=Math.max(f,footprintAt(select,h+.5,p));
+        if(f>=(select.type==='high_wind'&&select.windPath?P.footprintThreshold:.01))selected.push({i,p,footprint:f,diagnostic:zeroDriver||!active});
       }
     }
     return selected;
@@ -564,34 +594,38 @@
     }
     return all;
   }
-  function stormFootprint(e, wins, point, lower=Math.max(0,e.startH), upper=Math.min(Math.max(...wins.map(w=>w.leadHours)),e.startH+e.durationH)) {
-    // A local wind cell is inside an active bounded R34 sector, or receives
-    // conditional R-CLIPER rain inside the app's finite support.
-    for (let t = lower + .1 / 2; t < upper; t += .1) {
-      const c = trackCenter(e, t);
-      if (c.offTrack) continue;
-      const field=stormField(e,c,point,t);
-      if (field.windKt > 0 || field.rainMmH > 0) return 1;
-    }
-    return 0;
-  }
-  function stormField(e, c, point, leadHours) {
-    if (!c || c.offTrack || !(c.vmax > 0)) return {windKt:0,rainMmH:0};
-    const motion=stormMotion(e,leadHours);
-    const dx=(point[0]-c.lon)*kmPerLon(c.lat),dy=(point[1]-c.lat)*KM_PER_DEG_LAT;
-    const bearing=(Math.atan2(dx,dy)*180/Math.PI+360)%360;
-    const theta=(motion.bearing+90-bearing+360)%360;
-    const windKt=localHurricaneWind(e,leadHours,point);
-    let rainMmH=0,rainTaper=0;
+  function stormSample(e,h){
+    const c=trackCenter(e,h);
+    if(c.offTrack)return c;
+    const motion=stormMotion(e,h),weakScale=c.vmax<34?c.vmax/34:1;
+    const radii=[45,135,225,315].map(q=>tcRadius(c.vmax,c.lat,34,q,motion.speed)*weakScale);
     const profile=e.rainIn>0?hurricaneRainProfile(c.vmax):null;
-    if(profile){
-      const r=Math.hypot(dx,dy);
-      if(r<=profile.supportKm){
-        rainMmH=science.rcliperRainRate(c.vmax,r);
-        rainTaper=r>profile.coreKm?smoothstep(profile.supportKm,profile.coreKm,r):1;
-      }
+    const rain=profile?{...profile,...science.rcliperParameters(c.vmax)}:null;
+    return {...c,motion,radii,rain,lonScale:kmPerLon(c.lat),windLimit:.85*Math.max(...radii)};
+  }
+  function stormWindAt(c,r,dx,dy){
+    if(r>=c.windLimit)return 0;
+    const bearing=(Math.atan2(dx,dy)*180/Math.PI+360)%360,theta=(c.motion.bearing+90-bearing+360)%360;
+    if(r>=.85*quadrantInterp(c.radii,theta))return 0;
+    if(c.vmax>=34)return Math.min(c.vmax,tcWind(c.vmax,c.lat,r,theta,c.motion.speed));
+    const core=quadrantInterp(c.radii,r<1?c.motion.bearing+90:theta);
+    return core>0?Math.min(c.vmax,34)*(1-r/core):0;
+  }
+  function stormCovers(c,point){
+    const dx=(point[0]-c.lon)*c.lonScale,dy=(point[1]-c.lat)*KM_PER_DEG_LAT,r=Math.hypot(dx,dy);
+    // The tapered R-CLIPER profile is positive strictly inside its finite support.
+    return (c.rain&&r<c.rain.supportKm)||stormWindAt(c,r,dx,dy)>0;
+  }
+  function stormField(c,point){
+    if(!c||c.offTrack)return {windKt:0,rainMmH:0};
+    const dx=(point[0]-c.lon)*c.lonScale,dy=(point[1]-c.lat)*KM_PER_DEG_LAT,r=Math.hypot(dx,dy),p=c.rain;
+    const windKt=stormWindAt(c,r,dx,dy);
+    let rainMmH=0;
+    if(p&&r<p.supportKm){
+      const daily=r<=p.rmKm?p.t0InDay+(p.tmInDay-p.t0InDay)*r/p.rmKm:p.tmInDay*Math.exp(-(r-p.rmKm)/p.reKm);
+      rainMmH=(daily*25.4/24)*(r>p.coreKm?smoothstep(p.supportKm,p.coreKm,r):1);
     }
-    return {windKt,rainMmH:rainMmH*rainTaper};
+    return {windKt,rainMmH};
   }
   function hurricaneRainProfile(vmax){
     if(!(vmax>=35&&vmax<=150))return null;
@@ -619,7 +653,12 @@
     if(input.context?.issueTimeUtc){for(const w of wins)if(Date.parse(w.targetTime)-Date.parse(input.context.issueTimeUtc)!==w.leadHours*3600000||w.leadHours!==input.context.leadHours)throw Error('Research sample and prediction window must share the same forecast clock.');const cg=input.context.grid;if(cg&&(cg.width!==g.width||cg.height!==g.height||JSON.stringify(cg.transform)!==JSON.stringify(g.transform)))throw Error('Research weather and prediction must share the native grid.');}
     const n=g.width*g.height, area=Math.abs(g.transform[0]*g.transform[4]-g.transform[1]*g.transform[3])/1e6;
     const out=wins.map(w=>({leadHours:w.leadHours,targetTime:w.targetTime,publishedBaseline:new Float32Array(w.values),baseline:e?new Float32Array(n).fill(NaN):new Float32Array(w.values),scenario:e?new Float32Array(n).fill(NaN):new Float32Array(w.values),delta:e?new Float32Array(n).fill(NaN):Float32Array.from(w.values,v=>Number.isNaN(v)?NaN:0),summary:{}}));
-    const selected=activeCellIndices(e,wins,g,project);
+    const stormSamples=new Map();
+    const stormAt=h=>{
+      if(!stormSamples.has(h))stormSamples.set(h,stormSample(e,h));
+      return stormSamples.get(h);
+    };
+    const selected=activeCellIndices(e,wins,g,project,stormAt);
     for(const cell of selected) if(!cell.p) {
       const xy=affineCenter(g,cell.i%g.width+.5,Math.floor(cell.i/g.width)+.5);
       cell.p=project(xy[0],xy[1]);
@@ -653,16 +692,17 @@
         if(![tempC,rhPct,uMs,vMs].every(finite)||rhPct<0||rhPct>100)throw Error('Hourly weather needs finite °C, RH %, and east/north m/s.');
         const backgroundRain=weather.rainMm??0;if(!finite(backgroundRain)||backgroundRain<0)throw Error('Hourly background rain must be nonnegative mm.');
         const active=Math.max(0,Math.min(h,e.startH+e.durationH)-Math.max(h-1,e.startH));
-        const weight=footprintAt(e,h-.5,cell.p),blend=clamp(weight*active,0,1);
+        const storm=e.type==='hurricane'?stormAt(h-.5):null,field=storm?stormField(storm,cell.p):null;
+        const weight=storm?+(field.windKt>0):e.type==='high_wind'&&e.windPath?(cell.footprint??0):footprintAt(e,h-.5,cell.p);
+        const blend=clamp(weight*active,0,1);
         let u=uMs,v=vMs,rain=backgroundRain,rainAdded=0;
         if(e.type==='high_wind'&&!zeroDriver){
           const speed=e.windMph*.44704;[u,v]=science.blendWindVectors(uMs,vMs,speed*target[0],speed*target[1],blend);
         }else if(e.type==='hurricane'&&active>0){
-          const center=trackCenter(e,h-.5);
+          const center=storm;
           if(!center.offTrack){
             const dx=(cell.p[0]-center.lon)*kmPerLon(center.lat),dy=(cell.p[1]-center.lat)*KM_PER_DEG_LAT,r=Math.hypot(dx,dy);
             const tx=r>0?-dy/r:0,ty=r>0?dx/r:0;
-            const field=stormField(e,center,cell.p,h-.5);
             const speed=field.windKt*KNOT_TO_MPS;
             [u,v]=science.blendWindVectors(uMs,vMs,speed*tx,speed*ty,blend);
             if(e.rainIn>0){rainAdded=field.rainMmH*active;rain+=rainAdded;}
@@ -687,9 +727,7 @@
           continue;
         }
         if(e.type==='hurricane'){
-          const storm=trackCenter(e,h-.5);
-          const scoreStorm=storm,field=stormField(e,scoreStorm,cell.p,h-.5);
-          const noWind=scoreStorm.offTrack||scoreStorm.vmax<34||field.windKt===0;
+          const noWind=storm.offTrack||storm.vmax<34||field.windKt===0;
           const noRain=field.rainMmH===0;
           if(noWind&&noRain)continue;
         }
@@ -705,7 +743,9 @@
             scoreISI=windOnly+rainShare*(a-windOnly);
           }
           const r=finite(publishedValue)?scoreAdapter(publishedValue,b,scoreISI):Object.freeze({baseline:NaN,scenario:NaN,delta:NaN,response:0,label:SCORE_ADAPTER.name});
-          published[index][cell.i]=r.baseline;scenario[index][cell.i]=r.scenario;
+          published[index][cell.i]=r.baseline;
+          scenario[index][cell.i]=e.type==='heavy_rain'&&e.area&&finite(publishedValue)?
+            publishedValue+(cell.cover??0)*(r.scenario-publishedValue):r.scenario;
           // Delta is defined by the Float32 pair stored for display and readout.
           delta[index][cell.i]=scenario[index][cell.i]-published[index][cell.i];
         }
@@ -716,7 +756,7 @@
       if(!finite(source))continue;
       if(burn){
         const fraction=clamp((w.leadHours-e.startH)/e.durationH,0,1);
-        const reduction=BURN_DEMO.maximumReduction*e.treatedFraction*Math.pow(.5,e.ageYears/BURN_DEMO.halfLifeYears)*fraction;
+        const reduction=BURN_DEMO.maximumReduction*e.treatedFraction*Math.pow(.5,e.ageYears/BURN_DEMO.halfLifeYears)*fraction*cell.cover;
         scenario[wi][cell.i]=source*(1-reduction);
       }else if(cell.diagnostic||cell.footprint!==undefined&&cell.footprint<P.footprintThreshold){
         scenario[wi][cell.i]=source;
@@ -725,8 +765,7 @@
         const shift=LIGHTNING_DEMO.maximumLogOdds*exposure*Math.exp(-e.rainIn/LIGHTNING_DEMO.rainScaleIn);
         scenario[wi][cell.i]=shiftOdds(scenario[wi][cell.i],shift);
       }else if(e.type==='hurricane'){
-        const storm=trackCenter(e,w.leadHours-.5);
-        const field=stormField(e,storm,cell.p,w.leadHours-.5);
+        const storm=stormAt(w.leadHours-.5),field=stormField(storm,cell.p);
         if(storm.offTrack||storm.vmax<34||field.windKt===0&&field.rainMmH===0)scenario[wi][cell.i]=source;
       }
       delta[wi][cell.i]=scenario[wi][cell.i]-source;
