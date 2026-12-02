@@ -217,6 +217,10 @@
     if (event.landfallHours != null) n.landfallHours = event.landfallHours;
     if (event.type === 'hurricane') {
       if(inRange(event.cyclonePresetKt,0,300))n.cyclonePresetKt=event.cyclonePresetKt;
+      if(event.publicTrackClock!=null){
+        if(!inRange(event.publicTrackClock,12/63,12))throw new Error('publicTrackClock must be between 12/63 and 12 hours.');
+        n.publicTrackClock=event.publicTrackClock;
+      }
       if (!Array.isArray(event.track) || (event.track.length < 2 || event.track.length > 64)) {
         throw new Error('Provide at least two valid hurricane track points.');
       }
@@ -289,8 +293,8 @@
     return vmax<=0?0:science.cycloneWind(vmax,lat,distanceKm,theta,speed);
   }
   function stormMotion(e,leadHours){
-    const index=clamp(Math.floor((leadHours-(e.validHours||0))/12),0,e.track.length-2),a=e.track[index],b=e.track[index+1],mean=(a[1]+b[1])/2;
-    return {speed:distance(a.slice(0,2),b.slice(0,2))/12/NMI_TO_KM,bearing:(Math.atan2((b[0]-a[0])*Math.cos(mean*Math.PI/180),b[1]-a[1])*180/Math.PI+360)%360};
+    const clock=trackClock(e),index=clamp(Math.floor((leadHours-(e.validHours||0))/clock),0,e.track.length-2),a=e.track[index],b=e.track[index+1],mean=(a[1]+b[1])/2;
+    return {speed:distance(a.slice(0,2),b.slice(0,2))/clock/NMI_TO_KM,bearing:(Math.atan2((b[0]-a[0])*Math.cos(mean*Math.PI/180),b[1]-a[1])*180/Math.PI+360)%360};
   }
   function quadrantInterp(radii, theta) {
     const th = ((theta % 360) + 360) % 360;
@@ -342,9 +346,10 @@
     const odds=Math.exp(shift);
     return score*odds/(1-score+score*odds);
   }
+  function trackClock(e){return e.type==='hurricane'&&Number.isFinite(e.publicTrackClock)&&e.publicTrackClock>0?e.publicTrackClock:12;}
   function trackAt(e,leadHours){
     if(!finite(leadHours)||leadHours<0)throw Error('Hurricane track needs a non-negative leadHours.');
-    const stamp=(leadHours-(e.validHours||0))/12,i=Math.floor(stamp);
+    const stamp=(leadHours-(e.validHours||0))/trackClock(e),i=Math.floor(stamp);
     if(i<0||i>=e.track.length)return {offTrack:true,lon:NaN,lat:NaN,vmax:0};
     const a=e.track[i],b=e.track[Math.min(e.track.length-1,i+1)],t=i===e.track.length-1?0:stamp-i;
     return {lon:a[0]+(b[0]-a[0])*t,lat:a[1]+(b[1]-a[1])*t,vmax:a[2]+(b[2]-a[2])*t};

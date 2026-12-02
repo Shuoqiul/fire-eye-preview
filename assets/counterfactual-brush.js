@@ -1,7 +1,7 @@
 'use strict';
 /* The drawing is stored in Mercator coordinates so the wheel can zoom the live preview. */
 window.FireBrush=class FireBrush {
-  constructor({map,onConfirm,onStatus}){this.map=map;this.onConfirm=onConfirm;this.onStatus=onStatus;this.active=false;}
+  constructor({map,onConfirm,onStatus,onClose}){this.map=map;this.onConfirm=onConfirm;this.onStatus=onStatus;this.onClose=onClose;this.active=false;}
   open(kind){
     this.close();this.active=true;this.kind=kind;this.points=[];this.dabs=[];this.mode='brush';this.brushSize=32;this.eraserSize=32;this.hasPath=false;
     this.map.jumpTo({bearing:0,pitch:0});this.pan=this.map.dragPan.isEnabled();this.map.dragPan.disable();this.scroll=this.map.scrollZoom.isEnabled();this.map.scrollZoom.enable();this.touch=this.map.touchZoomRotate.isEnabled();this.map.touchZoomRotate.disable();this.double=this.map.doubleClickZoom.isEnabled();this.map.doubleClickZoom.disable();
@@ -92,6 +92,6 @@ window.FireBrush=class FireBrush {
     const nw=this.lngLat([west,north]),se=this.lngLat([east,south]);const area={width,height,bounds:[nw.lng,se.lat,se.lng,nw.lat],mask};this.close();this.onConfirm({kind:'area',area});
   }
   close(){
-    if(!this.active)return;this.active=false;this.pressed=false;this.map.off('move',this.camera);this.map.off('resize',this.camera);this.canvas?.remove();this.tools?.remove();if(this.pan)this.map.dragPan.enable();if(!this.scroll)this.map.scrollZoom.disable();if(this.touch)this.map.touchZoomRotate.enable();if(this.double)this.map.doubleClickZoom.enable();window.removeEventListener('keydown',this.escape,true);
+    if(!this.active)return;this.active=false;this.pressed=false;this.map.off('move',this.camera);this.map.off('resize',this.camera);this.canvas?.remove();this.tools?.remove();if(this.pan)this.map.dragPan.enable();if(!this.scroll)this.map.scrollZoom.disable();if(this.touch)this.map.touchZoomRotate.enable();if(this.double)this.map.doubleClickZoom.enable();window.removeEventListener('keydown',this.escape,true);this.onClose?.();
   }
 };

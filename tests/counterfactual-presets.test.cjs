@@ -44,6 +44,21 @@ test('already-inland footprints start the scenario clock at the first authored k
  assert.equal(p.firstLandfall(track,sites,4),4);
  assert.equal(p.shadowRadius(0),2);
 });
+test('a six-knot public route crosses the coast during its +12 h window',()=>{
+ const track=[[-128.1,33.1,99],[-126.9,34.65,99],[-125.25,36.12,99],[-123.7,37.75,99],[-122.2,39.02,99],[-119.9,39.44,99]];
+ const classify=p.coastIndex(JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname,'..','assets','land.geojson'),'utf8')));
+ const hours=p.firstLandfall(track,classify,0,12/(track.length-1));
+ assert.ok(hours>0&&hours<12,'landfall '+hours);
+ assert.ok(classify(track[0]).distanceKm>600);
+});
+test('the legacy clock uses 12-hour knots and the public clock is explicit',()=>{
+ const track=[[-96,38,100],[-95,38,100],[-94,38,100]];
+ const legacy=m.normalize({...m.defaults('hurricane',[-96,38]),track,startH:0,durationH:24});
+ const publicTrack=m.normalize({...legacy,publicTrackClock:6});
+ assert.equal(m.trackCenter(legacy,6).lon,-95.5);
+ assert.equal(m.trackCenter(publicTrack,6).lon,-95);
+ assert.equal(m.trackCenter(publicTrack,12).lon,-94);
+});
 test('zero-wind hurricane points remain dissipated and safe for display lookup',()=>{
  const e=m.defaults('hurricane',[-96,38]);e.track=[[-96,38,70],[-96.5,38.5,0],[-97,39,65],[-97.5,39.5,62]];
  assert.equal(m.trackCenter(e,12).offTrack,true);

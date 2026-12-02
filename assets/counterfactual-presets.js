@@ -31,7 +31,8 @@
   classify.isLand=isLand;
   return classify;
  }
- function firstLandfall(track,classify,firstHour=0){
+ function firstLandfall(track,classify,firstHour=0,trackClockHours=12){
+  if(!Number.isFinite(trackClockHours)||trackClockHours<=0)throw new RangeError('Track clock must be a positive number of hours.');
   const isLand=classify.isLand||((point)=>classify(point).land);
   if(isLand(track[0].slice(0,2)))return firstHour;
   for(let i=1;i<track.length;i++){
@@ -40,7 +41,7 @@
     if(!isLand(at(k/48)))continue;
     let low=(k-1)/48,high=k/48;
     for(let j=0;j<9;j++){const mid=(low+high)/2;if(isLand(at(mid)))high=mid;else low=mid;}
-    return firstHour+12*(i-1+high);
+    return firstHour+trackClockHours*(i-1+high);
    }
   }
   return null;
