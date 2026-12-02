@@ -21,7 +21,7 @@ const valuesAt=({ll,mode})=>{
 };
 const displayed=([b,d,s])=>{
   const score=x=>Number.isFinite(x)?x.toFixed(4):'—';
-  return 'Baseline '+score(b)+' · Change '+(d>0?'+':'')+score(d)+' · Scenario '+score(s);
+  return 'Reference '+score(b)+' · What-if '+score(s)+' · Difference '+(d>0?'+':'')+score(d);
 };
 
 async function open(viewport,touch=false,query=''){

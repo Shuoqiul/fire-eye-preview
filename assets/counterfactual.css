@@ -27,11 +27,10 @@
 
 .cf-event-btn{font-size:11px;min-height:42px}.cf-preset{font-size:11px}.cf-field{font-size:10px}.cf-hint,.cf-result-note,.cf-status{font-size:10px}.cf-chart{margin-top:10px}.cf-head{min-height:88px}
 
-.cf-cyclone-marker{width:26px;height:26px;filter:drop-shadow(0 0 1px #fff);z-index:1}.cf-cyclone-spin{width:100%;height:100%;animation:cf-spin 2.4s linear infinite;transform-origin:50% 50%}@keyframes cf-spin{to{transform:rotate(-360deg)}}
+.cf-cyclone-marker{width:21px;height:21px;filter:drop-shadow(0 0 1px #fff);z-index:1}.cf-cyclone-spin{width:100%;height:100%}
 .cf-intensity-legend{display:grid;grid-template-columns:1fr 1fr;gap:5px;font-size:9px;margin-top:8px}.cf-intensity-legend span:before{content:'●';color:var(--storm-color);margin-right:5px}
-.cf-wind-animation{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}.cf-wind-animation[hidden]{display:none}.cf-brush-canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair;z-index:8;opacity:.7}
+.cf-wind-animation,.cf-weather-effects{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}.cf-wind-animation[hidden],.cf-weather-effects[hidden]{display:none}.cf-brush-canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair;z-index:8;opacity:.7}
 .cf-brush-tools{position:fixed;z-index:15;bottom:16px;left:50%;transform:translateX(-50%);padding:12px;max-width:calc(100vw - 24px);display:flex;gap:8px;flex-wrap:wrap}.cf-brush-tools p{flex-basis:100%;font-size:11px}.cf-brush-tools button{border:1px solid var(--line);border-radius:5px;padding:8px 12px;background:#f3f7f3}.cf-brush-tools button[aria-pressed=true]{background:var(--green);color:white}.cf-brush-sizes{display:flex;gap:15px;flex-basis:100%}.cf-brush-sizes label{display:flex;gap:5px;align-items:center}.cf-brush-sizes input{width:95px}
-@media(prefers-reduced-motion:reduce){.cf-cyclone-spin{animation:none}}
 
 .cf-weather-marker{background:transparent!important;pointer-events:none;filter:drop-shadow(0 0 .6px #ffffff)}.cf-weather-marker svg{display:block;width:100%;height:100%;overflow:visible}.cf-lightning-marker{width:18px;height:23px;color:#6d28a8}.cf-rain-marker{width:28px;height:30px;color:#075fa8}
 .cf-lightning-marker .cf-lightning-silhouette{transform-box:fill-box;transform-origin:50% 0;animation:cf-lightning-reveal 2.6s cubic-bezier(.25,.75,.35,1) infinite}

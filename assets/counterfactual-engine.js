@@ -554,6 +554,15 @@
     if(inland!==null&&inland>=0&&inland<=48){
       const atLandfall=trackAt(e,e.landfallHours).vmax;
       if(atLandfall>0){
+        if(e.publicTrackClock!=null){
+          // The two gauge fits are grouped means, not an intensity cutoff.
+          // Apply their relative inland decay to the continuous R-CLIPER profile.
+          const tropical=science.gaugeRcliperParameters(34,inland).tmInDay/science.gaugeRcliperParameters(34,0).tmInDay;
+          const hurricane=science.gaugeRcliperParameters(64,inland).tmInDay/science.gaugeRcliperParameters(64,0).tmInDay;
+          const mix=smoothstep(54,74,atLandfall);
+          const p=science.rcliperParameters(clamp(atLandfall,35,150));
+          return {...p,scale:Math.min(1,atLandfall/35)*(tropical+(hurricane-tropical)*mix),boundaryContinuation:atLandfall<35||atLandfall>150};
+        }
         const p=science.gaugeRcliperParameters(Math.max(34,atLandfall),inland);
         // A bounded boundary-profile continuation for hypothetical weaker landfalls.
         return {...p,scale:Math.min(1,atLandfall/34),boundaryContinuation:atLandfall<34};
@@ -637,10 +646,14 @@
     const scenario=wins.map(w=>new Float32Array(w.values));
     const delta=wins.map(w=>Float32Array.from(w.values,v=>Number.isNaN(v)?NaN:0));
     const forcing=context?'snapshot-held':'reference-weather';
+    // The public cyclone score describes the full +12 h window. Retain endpoint
+    // ISI for weather diagnostics and aggregate hourly exposure for this bridge.
+    const windowCyclone=e?.type==='hurricane'&&e.publicTrackClock!=null;
     let rainDomainHours=0;
     if(e&&!burn)for(const cell of selected) {
       const first=weatherAt(cell.i,0);if(!first)continue;
       let baseFFMC=first.initialFFMC??85,scenarioFFMC=baseFFMC;
+      let baseExposure=0,scenarioExposure=0;
       const zeroDriver=cell.diagnostic===true||e.type==='high_wind'&&e.windMph===0;
       const target=e.type==='high_wind'?windTarget(e,cell.p):null;
       for(let h=1;h<=maxLead;h++) {
@@ -669,20 +682,22 @@
         if((e.type==='heavy_rain'||e.type==='thunderstorm')&&active>0)rain+=e.rainIn*25.4*weight*active/e.durationH;
         baseFFMC=science.hourlyFFMC(baseFFMC,tempC,rhPct,Math.hypot(uMs,vMs)*3.6,backgroundRain,1);
         scenarioFFMC=science.hourlyFFMC(scenarioFFMC,tempC,rhPct,Math.hypot(u,v)*3.6,rain,1);
-        const index=wins.findIndex(win=>win.leadHours===h);if(index<0)continue;
+        const index=wins.findIndex(win=>win.leadHours===h);if(index<0&&!windowCyclone)continue;
+        const b=science.initialSpreadIndex(baseFFMC,Math.hypot(uMs,vMs)*3.6,false),a=science.initialSpreadIndex(scenarioFFMC,Math.hypot(u,v)*3.6,false);
+        if(windowCyclone){baseExposure+=b;scenarioExposure+=a;}
+        if(index<0)continue;
         if(zeroDriver&&scoreBridge){
-          out[index].baseline[cell.i]=science.initialSpreadIndex(baseFFMC,Math.hypot(uMs,vMs)*3.6,false);
+          out[index].baseline[cell.i]=b;
           out[index].scenario[cell.i]=out[index].baseline[cell.i];
           out[index].delta[cell.i]=0;
           const publishedValue=wins[index].values[cell.i];
           scenario[index][cell.i]=publishedValue;delta[index][cell.i]=Number.isNaN(publishedValue)?NaN:0;
           continue;
         }
-        const b=science.initialSpreadIndex(baseFFMC,Math.hypot(uMs,vMs)*3.6,false),a=science.initialSpreadIndex(scenarioFFMC,Math.hypot(u,v)*3.6,false);
         out[index].baseline[cell.i]=b;out[index].scenario[cell.i]=a;out[index].delta[cell.i]=a-b;
         if(scoreBridge){
           const publishedValue=wins[index].values[cell.i];
-          const r=finite(publishedValue)?scoreAdapter(publishedValue,b,a):Object.freeze({baseline:NaN,scenario:NaN,delta:NaN,response:0,label:SCORE_ADAPTER.name});
+          const r=finite(publishedValue)?scoreAdapter(publishedValue,windowCyclone?baseExposure/h:b,windowCyclone?scenarioExposure/h:a):Object.freeze({baseline:NaN,scenario:NaN,delta:NaN,response:0,label:SCORE_ADAPTER.name});
           published[index][cell.i]=r.baseline;
           scenario[index][cell.i]=e.type==='heavy_rain'&&e.area&&finite(publishedValue)?
             publishedValue+(cell.cover??0)*(r.scenario-publishedValue):r.scenario;
@@ -752,7 +767,7 @@
     }
     return {windows:out,span,scoreSpan,nativeUnit:'ISI',maximum,available,treatmentStatus,endpoint:!e?'published_reference':available?'published_score_scenario':'published_reference',unit:'score',
       display:{name:'Illustrative bounded published-score scenario',unit:'published occupancy units',baseline:'same released bins and map rendering as the published forecast',scenario:'same palette and release scale, with the event response inside the selected footprint',outside:'published values unchanged, zero delta'},
-      calibration:{scoreBridge:'illustrative',nativeMechanism:'FFMC/ISI conditional diagnostic',horizon:'published forecast window'},
+      calibration:{scoreBridge:'illustrative',nativeMechanism:'FFMC/ISI conditional diagnostic',horizon:'published forecast window',cycloneSummary:windowCyclone?'Paired mean hourly ISI over forecast window':null},
       score:{published,scenario,delta,available:!!scoreBridge,label:burn?'Illustrative prescribed-burn score':scoreBridge?SCORE_ADAPTER.name:null,adapter:burn?BURN_DEMO:SCORE_ADAPTER},
       reason:available?null:'Paired fuel-state outcomes are unavailable for this sample. Published reference is retained; treatment effect is unavailable.',
       forcing,assumptions:context?.assumptions||{initialFFMC:85,weather:'Reference 25 °C, RH 30%, 10 km/h, zero background rain'},
