@@ -95,11 +95,15 @@ try{
     assert.ok(layout.drawing);assert.equal(layout.overflow,false);
     assert.ok(layout.box[0]>=0&&layout.box[1]>=0&&layout.box[2]<=width+.5&&layout.box[3]<=height+.5,JSON.stringify(layout));
     assert.ok(layout.exposed>6,'Drawable map area at '+width+'×'+height);
-    const held=await page.evaluate(async()=>{
-      const r=await fireEyeCounterfactual.run();
-      return {available:r?.available,cells:r?.footprint.indices.length};
+    const result=await page.evaluate(async()=>{
+      const api=fireEyeCounterfactual;
+      api.setEvent({...api.defaults('heavy_rain',[-87,33]),area:undefined,radiusKm:55,rainIn:1});
+      const r=await api.run();
+      return {available:r?.available,illustrative:r?.illustrativeFallback,
+        changed:r?.score?.delta?.[0].some(x=>Number.isFinite(x)&&x!==0)};
     });
-    assert.deepEqual(held,{available:false,cells:0});
+    assert.deepEqual(result,{available:true,illustrative:true,changed:true});
+    assert.equal(await page.locator('.cf-illustrative').textContent(),'Illustrative');
     await page.evaluate(()=>fireEyePreview.map.jumpTo({center:[-90,35],zoom:6,padding:{left:0,right:0,top:0,bottom:0}}));
     await page.waitForFunction(()=>fireEyePreview.map.loaded(),null,{timeout:16000}).catch(()=>{});
     const point=await page.evaluate(({source})=>{
