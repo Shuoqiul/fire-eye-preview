@@ -206,7 +206,7 @@ window.FireWhatIfEffects=(()=>{
   }
 
   const fireFringe=(x,y)=>.023*Math.sin(.63*x+.47*y)+.016*Math.cos(.54*x-.39*y);
-  function burnFrame(ctx,s,p,time,reduced,box){
+  function burnFrame(ctx,s,p,time,opacity,reduced,box){
     const loop=time%7.2,progress=reduced?.58:-.055+1.20*clamp(loop/6.2);
     const fade=reduced?1:1-smooth(6.05,6.85,loop);
     if(Math.abs(s.last-time)>=.032){
@@ -221,7 +221,7 @@ window.FireWhatIfEffects=(()=>{
         const j=i*4;
         dest[j]=118+137*clamp(.66*warm+.54*rim+.15*coal);
         dest[j+1]=24+52*warm+123*rim;dest[j+2]=22+47*rim;
-        dest[j+3]=19+68*coal+177*warm+58*rim;
+        dest[j+3]=19+opacity*(68*coal+177*warm+58*rim);
       }
       s.ctx.putImageData(s.image,0,0);
     }
@@ -240,7 +240,7 @@ window.FireWhatIfEffects=(()=>{
       const strength=smooth(-.014,.021,age)*(1-smooth(.044,.085,age));
       const flicker=.71+.29*Math.sin(time*13+q.phase*TAU);
       const size=q.scale*clamp(5+p.scale*.9,6,12)*strength*flicker;
-      ctx.globalAlpha=fade*strength*.96;
+      ctx.globalAlpha=opacity*fade*strength*.96;
       ctx.fillStyle='#e6530b';ctx.beginPath();ctx.moveTo(x-size*.5,y+.7);
       ctx.quadraticCurveTo(x-size*.7,y-size*.34,x-size*.03,y-size*.74);
       ctx.quadraticCurveTo(x+size*.27,y-size*.51,x+size*.32,y-size);
@@ -252,15 +252,18 @@ window.FireWhatIfEffects=(()=>{
     ctx.globalAlpha=1;
   }
 
-  const cloudRandom=rng(39137),foam=['#eaf6ff','#d2e9fa','#a9cce5','#7699c3'];
-  // Permanent inner puffs define the three spiral arms. Independently seeded
-  // outer stations trade puffs at their zero-radius frame, with no flicker.
-  const armPuffs=Array.from({length:300},(_,i)=>{
-    const r=.20+.76*Math.pow(cloudRandom(),1.19);
-    return {r,angle:i%3*TAU/3-3.20*r+(cloudRandom()-.5)*(.28+.48*r),
-      size:(.019+.051*cloudRandom())*(1.22-r*.62),pale:cloudRandom(),phase:cloudRandom()*TAU};
-  }).sort((a,b)=>b.r-a.r);
-  const spray=Array.from({length:194},(_,i)=>({i,phase:cloudRandom(),period:1.1+cloudRandom()*2.9}));
+  const cloudRandom=rng(39137),arms=12,armPuffs=[];
+  const armAngle=arm=>TAU*arm/arms+.052*Math.sin(arm*2.4);
+  // More overlapping samples form the inner cloud. Arm spacing and the
+  // declining sample count create the transparent rim from a single ink.
+  for(let arm=0;arm<arms;arm++)for(let j=0;j<64;j++){
+    const t=(j+.64*cloudRandom())/64;
+    if(cloudRandom()>.99-.79*smooth(.35,1,t))continue;
+    const r=.17+.88*Math.pow(t,1.21)*(.94+.085*Math.cos(2.48*arm));
+    const angle=armAngle(arm)-3.86*r+(cloudRandom()-.5)*.087;
+    armPuffs.push({r,angle,size:(.020+.029*cloudRandom())*(1.19-r*.47),phase:cloudRandom()*TAU});
+  }
+  const spray=Array.from({length:277},(_,i)=>({i,phase:cloudRandom(),period:1.1+cloudRandom()*2.9}));
   function puff(ctx,x,y,radius){
     ctx.beginPath();ctx.arc(x,y,radius,0,TAU);ctx.fill();
   }
@@ -280,42 +283,27 @@ window.FireWhatIfEffects=(()=>{
     const R=clamp(Math.hypot(center.x-east.x,center.y-east.y),35+sw.vmax*.28,94+sw.vmax*.57);
     const turn=-TAU*(time%10)/10,scale=alpha*(quiet?.81:1)*(.74+.26*smooth(20,69,sw.vmax));
     ctx.save();ctx.translate(center.x,center.y);ctx.scale(R,R);
-    ctx.globalAlpha=scale;
-    cloudGlow(ctx,0,1.08,[[0,'rgba(79,126,170,.54)'],[.50,'rgba(88,134,177,.34)'],[1,'rgba(88,134,177,0)']]);
+    ctx.globalAlpha=scale*.62;
+    ctx.fillStyle='#f7fbff';
     for(const q of spray){
       const timeAt=time/q.period+q.phase,cycle=Math.floor(timeAt),life=timeAt-cycle;
       const pulse=smooth(0,.20,life)*(1-smooth(.30,1,life));
-      if(pulse<.02)continue;
+      if(pulse<.035)continue;
       const pick=rng((q.i+1)*32771+(cycle+1)*65537);
-      const r=.61+.52*Math.sqrt(pick()),a=turn+(q.i%3)*TAU/3-2.8*r+(pick()-.5)*1.55;
-      const radius=(.011+.038*pick())*pulse;
-      ctx.fillStyle=foam[Math.min(3,Math.floor(pick()*4))];ctx.globalAlpha=scale*(.24+.47*pick())*pulse;
+      const r=.66+.52*Math.pow(pick(),1.66),a=turn+armAngle(q.i%arms)-3.86*r+(pick()-.5)*.59;
+      const radius=(.011+.027*pick())*pulse;
       puff(ctx,r*Math.cos(a),r*Math.sin(a),radius);
     }
     for(const q of armPuffs){
-      const a=turn+q.angle+.047*Math.sin(time*1.55+q.phase);
-      const d=q.r*(1+.034*Math.cos(time*1.2+q.phase));
-      const light=(.44+.56*(1-q.r))*(.68+.32*q.pale);
-      ctx.fillStyle=foam[Math.min(3,Math.floor((q.r*.76+q.pale*.28)*3.8))];
-      ctx.globalAlpha=scale*light;
-      puff(ctx,d*Math.cos(a),d*Math.sin(a),q.size*(.93+.07*Math.cos(time*1.87+q.phase)));
+      const a=turn+q.angle+.023*Math.sin(time*1.55+q.phase);
+      const d=q.r*(1+.021*Math.cos(time*1.2+q.phase));
+      puff(ctx,d*Math.cos(a),d*Math.sin(a),q.size*(.90+.10*Math.cos(time*1.87+q.phase)));
     }
-    // Overlapping bright puffs form the curled cloud walls, with tapered
-    // ends fading into the loose outer particles.
-    for(let arm=0;arm<3;arm++)for(let j=34;j>=0;j--){
-      const t=j/34,offset=arm*TAU/3,phase=time*1.25+offset;
-      const d=.25+(.626+.039*Math.sin(phase))*t;
-      const a=turn+offset-3.20*d+.078*Math.sin(t*5+phase);
-      const taper=1-smooth(.55,1,t),size=.021+.042*taper+.014*Math.sin(j*2.38+arm)**2;
-      ctx.globalAlpha=scale*(.17+.63*taper);
-      ctx.fillStyle=j%4===0?'#c9e1f2':'#e8f5fc';
-      puff(ctx,d*Math.cos(a),d*Math.sin(a),size);
-    }
-    // The compact white core and blue eye give the particle field a readable
-    // low-zoom silhouette. The map stays visible outside the feathered core.
+    // Only the eye has a separate soft fill; every rotating dot uses the
+    // same color and opacity, including those on the outside of the cloud.
     ctx.globalAlpha=scale;
-    cloudGlow(ctx,0,.54,[[0,'#769fc2'],[.09,'#b5d4e9'],[.19,'#f4faff'],
-      [.39,'#ffffff'],[.63,'rgba(247,252,255,.93)'],[.82,'rgba(234,246,255,.60)'],[1,'rgba(234,246,255,0)']]);
+    cloudGlow(ctx,0,.44,[[0,'#9db7cc'],[.07,'#afc6d9'],[.15,'#e9f3fa'],
+      [.29,'#ffffff'],[.63,'rgba(247,252,255,.94)'],[1,'rgba(247,252,255,0)']]);
     ctx.restore();
   }
 
@@ -368,7 +356,13 @@ window.FireWhatIfEffects=(()=>{
       if(p.scale<=0)return;
       this.ctx.save();
       if(type==='heavy_rain')rainFrame(this.ctx,this.shape,p,time,clamp(this.event.rainIn),{width:w,height:h});
-      else burnFrame(this.ctx,this.shape,p,time,reduced,{width:w,height:h});
+      else {
+        // The established treatment fraction and aging determine preview
+        // brightness; the final perimeter stays readable across presets.
+        const treatment=this.event.treatedFraction*Math.pow(.5,this.event.ageYears/8);
+        const recent=.6*Math.pow(.5,2/8),opacity=.18+.82*clamp(treatment/recent);
+        burnFrame(this.ctx,this.shape,p,time,opacity,reduced,{width:w,height:h});
+      }
       this.ctx.restore();
     }
     close(){this.canvas.remove();}

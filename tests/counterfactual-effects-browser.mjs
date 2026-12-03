@@ -21,10 +21,18 @@ async function open(viewport, reducedMotion = 'no-preference', mobile = false) {
   await page.goto(url);
   await page.waitForFunction(() => window.fireEyePreview?.ready && window.FireWhatIfEffects);
   if(await page.locator('#sidebar.collapsed').count())await page.locator('#menu-toggle').click();
+  await center(page,[-83.7,35.4],5.2);
   const entry = page.getByRole('button', { name: 'What-if ...?', exact: true });
   assert.equal(await entry.count(), 1);
   await entry.click();
   await page.getByRole('button', { name: 'Simulate event scenario' }).waitFor();
+  const opened=await page.evaluate(async()=>{
+    window.dispatchEvent(new Event('resize'));
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    return fireEyePreview.map.getCenter().toArray();
+  });
+  assert.ok(Math.hypot(opened[0]+83.7,opened[1]-35.4)<1e-6,JSON.stringify(opened));
+  await page.locator('#cf-cyclone-legend').waitFor({state:'hidden'});
   // Keep browser/map timing native. Anchor the effect clock for reproducible frame inspection.
   await page.evaluate(() => {
     const draw = FireWhatIfEffects.prototype.draw;
@@ -47,7 +55,7 @@ async function frame(page, time, name) {
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
     const canvas = document.querySelector('#cf-weather-effects'), ctx = canvas.getContext('2d');
     const data = ctx.getImageData(0,0,canvas.width,canvas.height).data;
-    let count=0, blue=0, flame=0, outline=0, bright=0, minX=canvas.width, maxX=0, sumX=0, hash=5381;
+    let count=0, blue=0, flame=0, burnEnergy=0, outline=0, bright=0, minX=canvas.width, maxX=0, sumX=0, hash=5381;
     for(let i=0;i<data.length;i+=4){
       const [r,g,b,a] = [data[i],data[i+1],data[i+2],data[i+3]];
       if(a<14)continue;
@@ -55,14 +63,30 @@ async function frame(page, time, name) {
       count++;sumX+=x;minX=Math.min(minX,x);maxX=Math.max(maxX,x);
       if(b>140&&g>107&&r<130)blue++;
       if(r>208&&g>90&&a>88&&b<128)flame++;
+      if(r>175&&r>g+20&&b<125)burnEnergy+=a;
       if(r>=87&&r<=132&&g<56&&b<64&&a>120)outline++;
       if(a>35&&r>150&&g>181&&b>194)bright++;
       hash=(Math.imul(31,hash)+i*(r+g+b+a))>>>0;
     }
-    return {kind:canvas.dataset.effect,count,blue,flame,outline,bright,hash,cx:sumX/count,minX,maxX,hidden:canvas.hidden,marks:window.weatherMarks};
+    return {kind:canvas.dataset.effect,count,blue,flame,burnEnergy,outline,bright,hash,cx:sumX/count,minX,maxX,hidden:canvas.hidden,marks:window.weatherMarks};
   },time);
   if (process.env.CF_SHOTS && name) await page.screenshot({ path: join(process.env.CF_SHOTS, name+'.png') });
   return stats;
+}
+
+async function expectFootprintMean(page){
+  const values=await page.evaluate(()=>{
+    const {result,windowIndex}=fireEyeCounterfactual.state,series=result.score;
+    const b=series.published[windowIndex],s=series.scenario[windowIndex],d=series.delta[windowIndex];
+    const ids=Array.from(result.footprint.indices).filter(i=>[b[i],s[i],d[i]].every(Number.isFinite));
+    return [b,s,d].map((a,j)=>{
+      if(!ids.length)return '—';
+      const v=ids.reduce((sum,i)=>sum+a[i],0)/ids.length;
+      return (j===2&&v>0?'+':'')+v.toFixed(4);
+    });
+  });
+  assert.deepEqual(await page.locator('#cf-footprint-mean dd').allTextContents(),values);
+  return values;
 }
 async function center(page, center, zoom) {
   await page.evaluate(({center,zoom}) => fireEyePreview.map.jumpTo({center,zoom,bearing:0,pitch:0,padding:{left:0,right:0,top:0,bottom:0}}), {center,zoom});
@@ -106,6 +130,7 @@ try {
     console.log('Visible rain drops and ground splashes at 0.2–1.0 in:',rates);
     await page.getByRole('button',{name:'Simulate event scenario'}).click();
     await page.locator('.cf-illustrative').waitFor();
+    await expectFootprintMean(page);
     assert.deepEqual(await page.locator('.cf-viewbar button').allTextContents(),['Reference','What-if','Difference']);
     assert.equal(await page.locator('#cf-view-scenario').getAttribute('aria-pressed'),'true');
     const rainResult=await frame(page,1.3,'rain-result');
@@ -131,6 +156,12 @@ try {
       return c.getContext('2d').getImageData(Math.round((973-r.left)*d),Math.round((463-r.top)*d),1,1).data[3];
     });
     assert.equal(hole,0);
+    const intensity=[];
+    for(const preset of ['Light treatment','Older treatment','Recent treatment']){
+      await page.locator('[data-preset="'+preset+'"]').click();
+      intensity.push((await frame(page,4.85,'burn-'+preset.split(' ')[0])).burnEnergy);
+    }
+    assert.ok(intensity[0]>0&&intensity[0]<.68*intensity[2]&&intensity[0]<intensity[1]&&intensity[1]<intensity[2],JSON.stringify(intensity));
     await page.getByRole('button',{name:'Simulate event scenario'}).click();
     await page.locator('.cf-illustrative').waitFor();
     const burnResult=await frame(page,3,'burn-result');
@@ -142,6 +173,7 @@ try {
 
     await page.locator('[data-event="hurricane"]').click();
     await page.getByRole('button',{name:'Cancel',exact:true}).click();
+    await page.locator('#cf-cyclone-legend').waitFor();
     await page.evaluate(points=>{
       const api=fireEyeCounterfactual,e=api.event;
       api.setEvent({...e,center:points[0],track:points.map(p=>[...p,e.track[0][2]])});
@@ -152,7 +184,7 @@ try {
     assert.ok(stormA.bright>100&&stormB.bright>100&&stormB.cx>stormA.cx+35&&stormA.hash!==stormB.hash,JSON.stringify({stormA,stormB}));
     assert.ok(stormA.marks.puffs>350&&stormB.marks.puffs>350&&stormA.marks.puffs!==stormB.marks.puffs,JSON.stringify([stormA.marks,stormB.marks]));
     assert.equal(await page.locator('.cf-cyclone-marker').count(),0);
-    const colors=await page.locator('.cf-intensity-legend span').evaluateAll(swatches=>swatches.map(s=>s.style.getPropertyValue('--storm-color')));
+    const colors=await page.locator('.cf-intensity-class').evaluateAll(swatches=>swatches.map(s=>s.style.getPropertyValue('--storm-color')));
     assert.deepEqual(colors,['#5dbaff','#01faf4','#ffffcd','#fee775','#ffc140','#ff8f21','#ff6060']);
     const dragTrack=async(a,b,dx,dy)=>{
       const point=await page.evaluate(([a,b])=>{
@@ -175,6 +207,7 @@ try {
       await page.locator('[data-preset="'+preset+'"]').click();
       await page.getByRole('button',{name:'Simulate event scenario'}).click();
       await page.locator('.cf-illustrative').waitFor({timeout:30000});
+      await expectFootprintMean(page);
       const row=await page.evaluate(async i=>{
         const r=fireEyeCounterfactual.result,{published:[b],scenario:[s],delta:[d]}=r.score;
         const m=fireEyePreview.manifest,run=m.runs.find(w=>w.lead_hours===12),grid=await fireEyePreview.gridFor(m,run);
@@ -194,8 +227,42 @@ try {
     }
     assert.equal(new Set(scores).size,5,JSON.stringify(scores));
     console.log('Five presets at Sacramento native cell:',scores);
+    // A default coastal route and a single viewport exercise the public path
+    // that previously looked unchanged even when the cell array changed.
+    await center(page,[-126,38],5.1);
+    await page.locator('[data-event="hurricane"]').click();
+    await page.getByRole('button',{name:'Cancel',exact:true}).click();
+    const presetSummaries=[];
+    let oldWhatIf;
+    for(const preset of ['Tropical storm','Super typhoon']){
+      await page.locator('[data-preset="'+preset+'"]').click();
+      await page.getByRole('button',{name:'Simulate event scenario'}).click();
+      await page.locator('.cf-illustrative').waitFor({timeout:30000});
+      presetSummaries.push(await expectFootprintMean(page));
+      const vectors=await page.evaluate(()=>{
+        const r=fireEyeCounterfactual.result;
+        window.previousCyclone??=r.score.scenario[0];
+        let n=0;
+        for(const i of r.footprint.indices)if(Math.abs(window.previousCyclone[i]-r.score.scenario[0][i])>=.001)n++;
+        return {n,footprint:r.footprint.indices.length,vmax:fireEyeCounterfactual.event.track[0][2]};
+      });
+      if(oldWhatIf){assert.ok(vectors.n>1000&&vectors.vmax>2*oldWhatIf.vmax,JSON.stringify(vectors));}
+      else oldWhatIf=vectors;
+      if(process.env.CF_SHOTS)await page.screenshot({path:join(process.env.CF_SHOTS,'default-'+preset.split(' ')[0]+'.png')});
+    }
+    assert.equal(presetSummaries[0][0],presetSummaries[1][0]);
+    assert.notEqual(presetSummaries[0][1],presetSummaries[1][1]);
+    console.log('Default coastal route, Reference / What-if / Difference:',presetSummaries);
+    await page.evaluate(()=>{
+      const api=fireEyeCounterfactual,e=api.event,track=[[-139,35,e.track[0][2]],[-137,36,e.track[0][2]]];
+      api.setEvent({...e,center:track[0].slice(0,2),track});
+    });
+    await page.getByRole('button',{name:'Simulate event scenario'}).click();
+    await page.getByText('Outside forecast coverage',{exact:true}).waitFor();
+    assert.deepEqual(await expectFootprintMean(page),['—','—','—']);
     await page.locator('[data-event="high_wind"]').click();
     await page.getByRole('button',{name:'Cancel',exact:true}).click();
+    await page.locator('#cf-cyclone-legend').waitFor({state:'hidden'});
     assert.ok((await frame(page,2)).hidden);
     await page.locator('#cf-close').click();
     assert.equal(await page.locator('#cf-weather-effects').count(),0);

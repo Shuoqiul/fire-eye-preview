@@ -27,7 +27,16 @@
 
 .cf-event-btn{font-size:11px;min-height:42px}.cf-preset{font-size:11px}.cf-field{font-size:10px}.cf-hint,.cf-result-note,.cf-status{font-size:10px}.cf-chart{margin-top:10px}.cf-head{min-height:88px}
 
-.cf-intensity-legend{display:flex;flex-wrap:wrap;gap:5px 8px;font-size:9px;margin-top:8px}.cf-intensity-legend span{white-space:nowrap}.cf-intensity-legend span:before{content:'';display:inline-block;width:7px;height:7px;background:var(--storm-color);border:1px solid #304962;border-radius:50%;vertical-align:-1px;margin-right:3px}
+.cf-intensity-legend{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;font-size:10px;margin-top:6px}
+.cf-intensity-legend[hidden]{display:none}
+.cf-intensity-title{flex-basis:100%;font-weight:650;color:#49685a}
+.cf-intensity-class{white-space:nowrap;display:inline-flex;align-items:center;gap:3px}
+.cf-intensity-class:before{content:'';width:10px;height:7px;background:var(--storm-color);border:1px solid #304962;border-radius:2px}
+.cf-footprint-mean{padding:7px 9px;margin:0 0 7px;background:#eef4ef;border:1px solid #dde9dd;border-radius:5px}
+.cf-footprint-mean h4{margin:0 0 4px;font-size:10px;color:#476656}
+.cf-footprint-mean dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin:0}
+.cf-footprint-mean dt{font-size:9px;color:#576c5f}
+.cf-footprint-mean dd{margin:0;color:#224e3c;font-size:13px;font-weight:650;font-variant-numeric:tabular-nums}
 .cf-wind-animation,.cf-weather-effects{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}.cf-wind-animation[hidden],.cf-weather-effects[hidden]{display:none}.cf-brush-canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair;z-index:8;opacity:.7}
 .cf-brush-tools{position:fixed;z-index:15;bottom:16px;left:50%;transform:translateX(-50%);padding:12px;max-width:calc(100vw - 24px);display:flex;gap:8px;flex-wrap:wrap}.cf-brush-tools p{flex-basis:100%;font-size:11px}.cf-brush-tools button{border:1px solid var(--line);border-radius:5px;padding:8px 12px;background:#f3f7f3}.cf-brush-tools button[aria-pressed=true]{background:var(--green);color:white}.cf-brush-sizes{display:flex;gap:15px;flex-basis:100%}.cf-brush-sizes label{display:flex;gap:5px;align-items:center}.cf-brush-sizes input{width:95px}
 
