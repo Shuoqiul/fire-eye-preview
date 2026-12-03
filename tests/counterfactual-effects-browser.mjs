@@ -106,6 +106,14 @@ async function expectCycloneLegend(page){
   assert.deepEqual(layout.labels,['TD','TS','Cat 1','Cat 2','Cat 3','Cat 4','Cat 5']);
   assert.ok(layout.row&&layout.clipped&&!layout.overlaps&&layout.bottomSpace>=0&&layout.bottomSpace<60,JSON.stringify(layout));
 }
+async function expectBlankHurricane(page){
+  await page.locator('#cf-cyclone-legend').waitFor({state:'hidden'});
+  const draft=await page.evaluate(()=>{
+    const map=fireEyePreview.map,source=map.getStyle().sources['cf-event'];
+    return {track:fireEyeCounterfactual.event.track,features:source.data.features.length,run:document.querySelector('#cf-run').disabled};
+  });
+  assert.deepEqual(draft,{track:[],features:0,run:true});
+}
 async function paint(page,type){
   await page.locator('[data-event="'+type+'"]').click();
   const drawing=page.locator('.cf-brush-canvas');
@@ -187,11 +195,43 @@ try {
     }
 
     await page.locator('[data-event="hurricane"]').click();
+    await page.locator('.cf-brush-canvas').waitFor();
+    await expectBlankHurricane(page);
+    await page.locator('#cf-weather-effects').waitFor({state:'hidden'});
+    await page.getByRole('button',{name:'Cancel',exact:true}).click();
+    await expectBlankHurricane(page);
+    assert.equal(await page.evaluate(()=>fireEyeCounterfactual.run()),null);
+    await page.locator('[data-preset="Super typhoon"]').click();
+    await expectBlankHurricane(page);
+    await page.locator('#cf-draw-event').click();
+    const drawPath=async points=>{
+      await page.mouse.move(...points[0]);await page.mouse.down();
+      for(const point of points.slice(1))await page.mouse.move(...point,{steps:8});
+      await page.mouse.up();
+    };
+    const confirm=page.getByRole('button',{name:'Confirm',exact:true});
+    await drawPath([[820,488],[925,428],[1050,388]]);
+    assert.ok(await confirm.isEnabled());
+    await page.getByRole('button',{name:'Redraw',exact:true}).click();
+    assert.ok(await confirm.isDisabled());
+    await expectBlankHurricane(page);
+    await drawPath([[829,484],[964,434],[1105,479]]);
+    await confirm.click();
+    await expectCycloneLegend(page);
+    const confirmed=await page.evaluate(()=>fireEyeCounterfactual.event.track);
+    assert.equal(confirmed.length,6);assert.ok(confirmed.every(p=>p[2]>95));
+    assert.ok(await page.locator('#cf-run').isEnabled());
+    await page.locator('#cf-draw-event').click();
+    await page.locator('#cf-cyclone-legend').waitFor({state:'hidden'});
+    assert.ok(await page.locator('#cf-run').isDisabled());
+    assert.equal(await page.evaluate(()=>fireEyePreview.map.getLayoutProperty('cf-event-line','visibility')),'none');
     await page.getByRole('button',{name:'Cancel',exact:true}).click();
     await expectCycloneLegend(page);
+    assert.deepEqual(await page.evaluate(()=>fireEyeCounterfactual.event.track),confirmed);
     await page.evaluate(points=>{
       const api=fireEyeCounterfactual,e=api.event;
-      api.setEvent({...e,center:points[0],track:points.map(p=>[...p,e.track[0][2]])});
+      const base=FirePresets.apply(e);
+      api.setEvent({...base,center:points[0],track:points.map(p=>[...p,base.cyclonePresetKt])});
     },route);
     await center(page,[-135,36.4],5);
     const stormA=await frame(page,3.02,'cyclone-offshore'),stormB=await frame(page,7.1,'cyclone-coast');
@@ -242,11 +282,12 @@ try {
     }
     assert.equal(new Set(scores).size,5,JSON.stringify(scores));
     console.log('Five presets at Sacramento native cell:',scores);
-    // A default coastal route and a single viewport exercise the public path
+    // A coastal route and a single viewport exercise the public path
     // that previously looked unchanged even when the cell array changed.
     await center(page,[-126,38],5.1);
-    await page.locator('[data-event="hurricane"]').click();
-    await page.getByRole('button',{name:'Cancel',exact:true}).click();
+    await page.evaluate(()=>{
+      const api=fireEyeCounterfactual;api.setEvent(api.defaults('hurricane'));
+    });
     const presetSummaries=[];
     let oldWhatIf;
     for(const preset of ['Tropical storm','Super typhoon']){
@@ -267,7 +308,7 @@ try {
     }
     assert.equal(presetSummaries[0][0],presetSummaries[1][0]);
     assert.notEqual(presetSummaries[0][1],presetSummaries[1][1]);
-    console.log('Default coastal route, Reference / What-if / Difference:',presetSummaries);
+    console.log('Coastal route fixture, Reference / What-if / Difference:',presetSummaries);
     await page.evaluate(()=>{
       const api=fireEyeCounterfactual,e=api.event,track=[[-139,35,e.track[0][2]],[-137,36,e.track[0][2]]];
       api.setEvent({...e,center:track[0].slice(0,2),track});
@@ -307,7 +348,14 @@ try {
     await mobile.locator('#cf-view-scenario[aria-pressed="true"]').waitFor();
     await mobile.locator('#cf-weather-effects').waitFor({state:'hidden'});
     await mobile.locator('[data-event="hurricane"]').click();
+    await mobile.locator('.cf-brush-canvas').waitFor();
+    await expectBlankHurricane(mobile);
     await mobile.getByRole('button',{name:'Cancel',exact:true}).click();
+    await expectBlankHurricane(mobile);
+    await mobile.evaluate(()=>{
+      const api=fireEyeCounterfactual;
+      api.setEvent(api.defaults('hurricane',[-89,31]));
+    });
     await expectCycloneLegend(mobile);
     if(process.env.CF_SHOTS)await mobile.screenshot({path:join(process.env.CF_SHOTS,'mobile-legend-'+viewport.width+'.png')});
     assert.deepEqual(errors,[]);

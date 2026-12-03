@@ -330,7 +330,7 @@ window.FireWhatIfEffects=(()=>{
     restart(){this.started=performance.now();this.staticKey=null;if(this.shape)this.shape.last=-Infinity;}
     draw(now,{reference=false,result=false,simulating=false,drawing=false}={}){
       const type=this.event?.type;
-      const visible=!drawing&&(type==='hurricane'?!reference:!!this.shape&&!result&&!simulating);
+      const visible=!drawing&&(type==='hurricane'?this.event.track.length>=2&&!reference:!!this.shape&&!result&&!simulating);
       if(!visible){
         if(!this.canvas.hidden){this.ctx.setTransform(1,0,0,1,0,0);this.ctx.clearRect(0,0,this.canvas.width,this.canvas.height);}
         this.canvas.hidden=true;this.staticKey=null;return;

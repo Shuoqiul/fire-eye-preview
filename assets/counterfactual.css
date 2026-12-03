@@ -36,7 +36,7 @@
 @media(max-width:960px){.cf-intensity-legend{bottom:calc(max(20px,env(safe-area-inset-bottom)) + 26px)}}
 @media(max-width:640px){.cf-intensity-legend{left:8px;right:51px;padding:5px 5px 6px}.cf-intensity-arrow{--tip:8px;height:21px}.cf-intensity-class{font-size:9px}}
 @media(max-width:640px){.cf-hurricane-active:not(.cf-brush-active) #cf-panel{max-height:calc(100dvh - 64px - max(94px,calc(env(safe-area-inset-bottom) + 75px)))!important}}
-.cf-brush-active .cf-intensity-legend{bottom:max(86px,env(safe-area-inset-bottom))}
+.cf-brush-active .cf-intensity-legend{display:none}
 .cf-footprint-mean{padding:7px 9px;margin:0 0 7px;background:#eef4ef;border:1px solid #dde9dd;border-radius:5px}
 .cf-footprint-mean h4{margin:0 0 4px;font-size:10px;color:#476656}
 .cf-footprint-mean dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin:0}
