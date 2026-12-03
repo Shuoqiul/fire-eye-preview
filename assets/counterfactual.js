@@ -110,13 +110,14 @@
     const head=node('header','','cf-head'),title=node('div');const heading=node('h2','What-if');heading.id='cf-title';title.append(heading);
     const cycloneLegend=node('div','','cf-intensity-legend');cycloneLegend.id='cf-cyclone-legend';
     cycloneLegend.setAttribute('role','group');cycloneLegend.setAttribute('aria-label','Cyclone sustained wind · NOAA color scale');
-    cycloneLegend.append(node('span','Wind · mph','cf-intensity-title'));
+    const scale=node('div','','cf-intensity-arrow');
+    cycloneLegend.append(node('span','Sustained wind · mph','cf-intensity-title'),scale);
     cycloneTrackColors.forEach(([min,label,color],i)=>{
       const item=node('span',label,'cf-intensity-class'),end=cycloneTrackColors[i+1]?.[0];
       item.style.setProperty('--storm-color',color);
-      item.title=label+' · '+(end?min+'–'+(end-1):min+'+')+' mph';cycloneLegend.append(item);
+      item.title=label+' · '+(end?min+'–'+(end-1):min+'+')+' mph';scale.append(item);
     });
-    cycloneLegend.hidden=true;title.append(cycloneLegend);
+    cycloneLegend.hidden=true;S().map.getContainer().append(cycloneLegend);
     const close=button('×',closePredictor,'icon-button');close.id='cf-close';close.setAttribute('aria-label','Close What-if');head.append(title,close);panel.append(head);
     const body=node('div','','cf-body');
     const sampleNote=node('p','Reference weather','cf-hint');sampleNote.id='cf-sample-note';
@@ -183,6 +184,7 @@
       if(state.mode==='expert'){const land=node('label','','cf-field');land.append(node('span','Landfall · h from issue (optional)'));const inp=node('input');inp.type='number';inp.min=0;inp.max=120;inp.value=e.landfallHours??'';inp.onchange=()=>change({landfallHours:inp.value===''?undefined:Number(inp.value)});land.append(inp);track.append(land);}box.append(track);
     }
     $('cf-cyclone-legend').hidden=e.type!=='hurricane';
+    document.body.classList.toggle('cf-hurricane-active',e.type==='hurricane');
   }
   const move=(p,b,d)=>{const lat=d/110.57*Math.cos(b*Math.PI/180),lon=d/(111.32*Math.cos(p[1]*Math.PI/180))*Math.sin(b*Math.PI/180);return[p[0]+lon,p[1]+lat];};
   function trackStep(e){return e.publicTrackClock??12;}
@@ -568,15 +570,16 @@
     for(const name of ['position','box-sizing','visibility','opacity','pointer-events'])sidebar.style.removeProperty(name);
     panel.style.left=r.left+'px';panel.style.top=r.top+'px';panel.style.width=r.width+'px';panel.style.height=r.height+'px';
     panel.style.right='auto';panel.style.bottom='auto';panel.style.maxHeight='none';
+    $('cf-cyclone-legend').style.setProperty('--cf-drawer-right',Math.max(0,r.right-map.getContainer().getBoundingClientRect().left)+'px');
     map.resize();fitViewport();
   }
   function closePredictor(){if(!state.open)return;resetBrushMode();brush?.close();clearCell();const s=S(),map=s.map;s.map.off('zoomend',geometry);s.map.off('moveend',geometry);s.map.off('style.load',restoreLayers);s.map.getContainer().removeEventListener('pointerleave',dismissHover);window.removeEventListener('blur',clearCell);window.removeEventListener('resize',handleResize);map.getContainer().removeEventListener('touchcancel',cancelTouch);cancelAnimationFrame(animation);$('cf-wind-animation')?.remove();weatherEffects?.close();weatherEffects=null;token++;state.open=false;drawing=null;drag=null;state.result=null;output.hidden=true;panel.hidden=true;s.nativeRiskOnly=false;window.fireEyeAdaptiveResolution?.display?.();if(s.onMapClick===click)s.onMapClick=saved.click;s.setRiskDisplay(saved.opacity,saved.visible);if(saved.pan)map.dragPan.enable();else map.dragPan.disable();map.setPadding(saved.padding);s.selected=saved.selected;$('inspection').hidden=!saved.inspection;
     for(const [name,fn] of [['mousedown',down],['mousemove',moveHandle],['mouseup',up],['touchstart',down],['touchmove',moveHandle],['touchend',up],['idle',renderedLeadChanged]])map.off(name,fn);window.removeEventListener('mouseup',up);window.removeEventListener('keydown',key);window.removeEventListener('fire-eye:forecast-changed',forecastChanged);document.removeEventListener('keydown',brushEscape);resetBrushMode();map.getContainer().removeEventListener('mouseleave',dismissHover);
-    for(const id of ['cf-result-raster','cf-result-fill','cf-event-line','cf-event-handles'])if(map.getLayer(id))map.removeLayer(id);for(const id of ['cf-result-image','cf-result','cf-event'])if(map.getSource(id))map.removeSource(id);document.body.classList.remove('counterfactual-active','sidebar-hidden');
+    for(const id of ['cf-result-raster','cf-result-fill','cf-event-line','cf-event-handles'])if(map.getLayer(id))map.removeLayer(id);for(const id of ['cf-result-image','cf-result','cf-event'])if(map.getSource(id))map.removeSource(id);document.body.classList.remove('counterfactual-active','sidebar-hidden','cf-hurricane-active');
     const sidebar=$('sidebar'),menu=$('menu-toggle'),peek=$('sidebar-peek'),adaptive=$('resolution-auto-status'),prior=saved.sidebar;
     sidebar.inert=false;sidebar.removeAttribute('aria-hidden');sidebar.classList.toggle('collapsed',prior.collapsed);document.body.classList.toggle('sidebar-hidden',prior.bodyCollapsed);sidebar.hidden=prior.hidden;peek.hidden=prior.peekHidden;menu.setAttribute('aria-expanded',prior.expanded);if(adaptive)adaptive.hidden=prior.adaptive;if(prior.platformOpen!==undefined)window.fireEyePlatform.sidebarOpen=prior.platformOpen;
     map.setPadding(saved.padding);panel.removeAttribute('style');panel.classList.remove('cf-panel-fitted');map.resize();
-    $('counterfactual-open').setAttribute('aria-expanded','false');$('counterfactual-open').classList.remove('active');$('counterfactual-open').focus();}
+    $('cf-cyclone-legend').hidden=true;$('counterfactual-open').setAttribute('aria-expanded','false');$('counterfactual-open').classList.remove('active');$('counterfactual-open').focus();}
   function restoreLayers(){if(!state.open)return;geoKey='';installLayers();geometry();if(state.result)drawResult();}
   function loadResearch(data){
     const context=FireResearchData.parse(data);researchContext=context;invalidate('Research snapshot loaded: '+date(context.issueTimeUtc));

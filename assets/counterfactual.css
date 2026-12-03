@@ -27,11 +27,16 @@
 
 .cf-event-btn{font-size:11px;min-height:42px}.cf-preset{font-size:11px}.cf-field{font-size:10px}.cf-hint,.cf-result-note,.cf-status{font-size:10px}.cf-chart{margin-top:10px}.cf-head{min-height:88px}
 
-.cf-intensity-legend{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;font-size:10px;margin-top:6px}
+.cf-intensity-legend{position:absolute;z-index:5;left:calc(var(--cf-drawer-right,0px) + 12px);right:58px;bottom:max(24px,env(safe-area-inset-bottom));max-width:444px;margin-inline:auto;padding:6px 8px 8px;background:#182b3ce8;color:#fff;border-radius:7px;box-shadow:0 2px 10px #172b3f35}
 .cf-intensity-legend[hidden]{display:none}
-.cf-intensity-title{flex-basis:100%;font-weight:650;color:#49685a}
-.cf-intensity-class{white-space:nowrap;display:inline-flex;align-items:center;gap:3px}
-.cf-intensity-class:before{content:'';width:10px;height:7px;background:var(--storm-color);border:1px solid #304962;border-radius:2px}
+.cf-intensity-title{display:block;margin-bottom:4px;text-align:center;font-size:10px;font-weight:650;line-height:1.1}
+.cf-intensity-arrow{--tip:13px;display:grid;grid-template-columns:repeat(6,minmax(0,1fr)) minmax(0,1.34fr);height:23px;clip-path:polygon(0 0,calc(100% - var(--tip)) 0,100% 50%,calc(100% - var(--tip)) 100%,0 100%)}
+.cf-intensity-class{min-width:0;display:grid;place-items:center;background:var(--storm-color);color:#162d3d;font-size:10px;font-weight:720;white-space:nowrap;border-inline-end:1px solid #29495d38}
+.cf-intensity-class:last-child{padding-right:calc(var(--tip) * .72);border:0}
+@media(max-width:960px){.cf-intensity-legend{bottom:calc(max(20px,env(safe-area-inset-bottom)) + 26px)}}
+@media(max-width:640px){.cf-intensity-legend{left:8px;right:51px;padding:5px 5px 6px}.cf-intensity-arrow{--tip:8px;height:21px}.cf-intensity-class{font-size:9px}}
+@media(max-width:640px){.cf-hurricane-active:not(.cf-brush-active) #cf-panel{max-height:calc(100dvh - 64px - max(94px,calc(env(safe-area-inset-bottom) + 75px)))!important}}
+.cf-brush-active .cf-intensity-legend{bottom:max(86px,env(safe-area-inset-bottom))}
 .cf-footprint-mean{padding:7px 9px;margin:0 0 7px;background:#eef4ef;border:1px solid #dde9dd;border-radius:5px}
 .cf-footprint-mean h4{margin:0 0 4px;font-size:10px;color:#476656}
 .cf-footprint-mean dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin:0}

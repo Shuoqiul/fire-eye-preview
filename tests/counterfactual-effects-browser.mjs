@@ -91,6 +91,21 @@ async function expectFootprintMean(page){
 async function center(page, center, zoom) {
   await page.evaluate(({center,zoom}) => fireEyePreview.map.jumpTo({center,zoom,bearing:0,pitch:0,padding:{left:0,right:0,top:0,bottom:0}}), {center,zoom});
 }
+async function expectCycloneLegend(page){
+  const legend=page.locator('#map #cf-cyclone-legend');
+  await legend.waitFor();
+  const layout=await legend.evaluate(el=>{
+    const arrow=el.querySelector('.cf-intensity-arrow'),label=[...arrow.children];
+    const positions=label.map(item=>item.getBoundingClientRect());
+    const b=el.getBoundingClientRect(),d=document.querySelector('#cf-panel').getBoundingClientRect();
+    return {labels:label.map(item=>item.textContent),bottomSpace:innerHeight-b.bottom,
+      row:positions.every((p,i)=>p.y===positions[0].y&&p.width>0&&(!i||p.x>positions[i-1].x)),
+      overlaps:b.left<d.right&&b.right>d.left&&b.top<d.bottom&&b.bottom>d.top,
+      clipped:getComputedStyle(arrow).clipPath.startsWith('polygon(')};
+  });
+  assert.deepEqual(layout.labels,['TD','TS','Cat 1','Cat 2','Cat 3','Cat 4','Cat 5']);
+  assert.ok(layout.row&&layout.clipped&&!layout.overlaps&&layout.bottomSpace>=0&&layout.bottomSpace<60,JSON.stringify(layout));
+}
 async function paint(page,type){
   await page.locator('[data-event="'+type+'"]').click();
   const drawing=page.locator('.cf-brush-canvas');
@@ -173,7 +188,7 @@ try {
 
     await page.locator('[data-event="hurricane"]').click();
     await page.getByRole('button',{name:'Cancel',exact:true}).click();
-    await page.locator('#cf-cyclone-legend').waitFor();
+    await expectCycloneLegend(page);
     await page.evaluate(points=>{
       const api=fireEyeCounterfactual,e=api.event;
       api.setEvent({...e,center:points[0],track:points.map(p=>[...p,e.track[0][2]])});
@@ -291,6 +306,10 @@ try {
     await mobile.getByRole('button',{name:'Simulate event scenario'}).click();
     await mobile.locator('#cf-view-scenario[aria-pressed="true"]').waitFor();
     await mobile.locator('#cf-weather-effects').waitFor({state:'hidden'});
+    await mobile.locator('[data-event="hurricane"]').click();
+    await mobile.getByRole('button',{name:'Cancel',exact:true}).click();
+    await expectCycloneLegend(mobile);
+    if(process.env.CF_SHOTS)await mobile.screenshot({path:join(process.env.CF_SHOTS,'mobile-legend-'+viewport.width+'.png')});
     assert.deepEqual(errors,[]);
     console.log(viewport.width+'×'+viewport.height+': reduced motion, drawer and result passed.');
     await mobile.close();
