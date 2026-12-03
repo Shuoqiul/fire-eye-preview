@@ -31,7 +31,12 @@ async function open(viewport, reducedMotion = 'no-preference', mobile = false) {
     FireWhatIfEffects.prototype.draw = function(now, options) {
       const knob = this.source?.motion?.speed;
       const scale = this.event?.type === 'hurricane' || knob == null ? 1 : .47 + knob/80;
-      return draw.call(this, window.weatherTestTime == null ? now : this.started + window.weatherTestTime*1000/scale, options);
+      const ctx=this.ctx,stroke=ctx.stroke,arc=ctx.arc,marks={rain:0,puffs:0};
+      ctx.stroke=function(...args){if(['#126da9','#61e4ff'].includes(ctx.strokeStyle))marks.rain++;return stroke.apply(this,args);};
+      ctx.arc=function(...args){marks.puffs++;return arc.apply(this,args);};
+      try{draw.call(this, window.weatherTestTime == null ? now : this.started + window.weatherTestTime*1000/scale, options);}
+      finally{ctx.stroke=stroke;ctx.arc=arc;}
+      if(!this.preference.matches)window.weatherMarks=marks;
     };
   });
   return { page, errors };
@@ -54,7 +59,7 @@ async function frame(page, time, name) {
       if(a>35&&r>150&&g>181&&b>194)bright++;
       hash=(Math.imul(31,hash)+i*(r+g+b+a))>>>0;
     }
-    return {kind:canvas.dataset.effect,count,blue,flame,outline,bright,hash,cx:sumX/count,minX,maxX,hidden:canvas.hidden};
+    return {kind:canvas.dataset.effect,count,blue,flame,outline,bright,hash,cx:sumX/count,minX,maxX,hidden:canvas.hidden,marks:window.weatherMarks};
   },time);
   if (process.env.CF_SHOTS && name) await page.screenshot({ path: join(process.env.CF_SHOTS, name+'.png') });
   return stats;
@@ -91,16 +96,24 @@ try {
     const rainA=await frame(page,.42,'rain-early'),rainB=await frame(page,1.1,'rain-late');
     assert.equal(rainA.kind,'heavy_rain');
     assert.ok(rainA.blue>1000 && rainA.hash!==rainB.hash && Math.abs(rainA.cx-rainB.cx)<18, JSON.stringify({rainA,rainB}));
+    const rates=[];
+    for(const inches of ['0.2','0.4','0.6','0.8','1.0']){
+      await page.locator('[data-preset="'+inches+' in"]').click();
+      rates.push((await frame(page,1,'rain-'+inches)).marks.rain);
+    }
+    assert.ok(rates[0]>0 && rates.every((n,i)=>i===0||n>rates[i-1]),JSON.stringify(rates));
+    assert.ok(rates[0]<.4*rates[3] && rates[4]>1.15*rates[3],JSON.stringify(rates));
+    console.log('Visible rain drops and ground splashes at 0.2–1.0 in:',rates);
     await page.getByRole('button',{name:'Simulate event scenario'}).click();
     await page.locator('.cf-illustrative').waitFor();
     assert.deepEqual(await page.locator('.cf-viewbar button').allTextContents(),['Reference','What-if','Difference']);
     assert.equal(await page.locator('#cf-view-scenario').getAttribute('aria-pressed'),'true');
     const rainResult=await frame(page,1.3,'rain-result');
-    assert.ok(!rainResult.hidden&&rainResult.blue>500);
+    assert.ok(rainResult.hidden&&rainResult.count===0);
     await page.locator('#cf-view-baseline').click();
     await page.locator('#cf-weather-effects').waitFor({state:'hidden'});
     await page.locator('#cf-view-change').click();
-    await page.locator('#cf-weather-effects').waitFor();
+    await page.locator('#cf-weather-effects').waitFor({state:'hidden'});
     await page.mouse.move(904,487);
     const label=await page.locator('#cf-map-tooltip .map-cell-values').textContent({timeout:10000});
     assert.match(label,/^Reference \d\.\d{4} · What-if \d\.\d{4} · Difference [+-]?\d\.\d{4}$/);
@@ -120,7 +133,12 @@ try {
     assert.equal(hole,0);
     await page.getByRole('button',{name:'Simulate event scenario'}).click();
     await page.locator('.cf-illustrative').waitFor();
-    assert.ok((await frame(page,3,'burn-result')).flame>300);
+    const burnResult=await frame(page,3,'burn-result');
+    assert.ok(burnResult.hidden&&burnResult.count===0);
+    for(const view of ['change','baseline']){
+      await page.locator('#cf-view-'+view).click();
+      await page.locator('#cf-weather-effects').waitFor({state:'hidden'});
+    }
 
     await page.locator('[data-event="hurricane"]').click();
     await page.getByRole('button',{name:'Cancel',exact:true}).click();
@@ -132,6 +150,26 @@ try {
     const stormA=await frame(page,3.02,'cyclone-offshore'),stormB=await frame(page,7.1,'cyclone-coast');
     assert.equal(stormA.kind,'hurricane');
     assert.ok(stormA.bright>100&&stormB.bright>100&&stormB.cx>stormA.cx+35&&stormA.hash!==stormB.hash,JSON.stringify({stormA,stormB}));
+    assert.ok(stormA.marks.puffs>350&&stormB.marks.puffs>350&&stormA.marks.puffs!==stormB.marks.puffs,JSON.stringify([stormA.marks,stormB.marks]));
+    assert.equal(await page.locator('.cf-cyclone-marker').count(),0);
+    const colors=await page.locator('.cf-intensity-legend span').evaluateAll(swatches=>swatches.map(s=>s.style.getPropertyValue('--storm-color')));
+    assert.deepEqual(colors,['#5dbaff','#01faf4','#ffffcd','#fee775','#ffc140','#ff8f21','#ff6060']);
+    const dragTrack=async(a,b,dx,dy)=>{
+      const point=await page.evaluate(([a,b])=>{
+        const m=fireEyePreview.map,p=m.project(a),q=m.project(b),box=m.getContainer().getBoundingClientRect();
+        return {x:box.left+(p.x+q.x)/2,y:box.top+(p.y+q.y)/2};
+      },[a,b]);
+      await page.mouse.move(point.x,point.y);await page.mouse.down();await page.mouse.move(point.x+dx,point.y+dy,{steps:4});await page.mouse.up();
+      return page.evaluate(()=>fireEyeCounterfactual.event.track.map(p=>p.slice(0,2)));
+    };
+    const changedDot=await dragTrack(route[0],route[0],-11,9);
+    assert.notDeepEqual(changedDot[0],route[0]);assert.deepEqual(changedDot.slice(1),route.slice(1));
+    const changedRoute=await dragTrack(route[1],route[2],13,8);
+    assert.ok(changedRoute.every((p,i)=>Math.abs(changedRoute[0][0]-changedDot[0][0]-(p[0]-changedDot[i][0]))<1e-9&&Math.abs(p[0]-changedDot[i][0])>.01));
+    await page.evaluate(points=>{
+      const api=fireEyeCounterfactual,e=api.event;
+      api.setEvent({...e,center:points[0],track:points.map(p=>[...p,e.track[0][2]])});
+    },route);
     const scores=[];
     for(const preset of ['Tropical storm','Severe tropical storm','Hurricane','Severe typhoon','Super typhoon']){
       await page.locator('[data-preset="'+preset+'"]').click();
@@ -185,6 +223,7 @@ try {
     assert.ok(await mobile.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await mobile.getByRole('button',{name:'Simulate event scenario'}).click();
     await mobile.locator('#cf-view-scenario[aria-pressed="true"]').waitFor();
+    await mobile.locator('#cf-weather-effects').waitFor({state:'hidden'});
     assert.deepEqual(errors,[]);
     console.log(viewport.width+'×'+viewport.height+': reduced motion, drawer and result passed.');
     await mobile.close();

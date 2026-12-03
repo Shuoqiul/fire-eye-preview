@@ -111,6 +111,14 @@ window.FireWhatIfEffects=(()=>{
     p.sort((a,b)=>a.pick-b.pick);
     shape.points=p;
     if(rain){
+      shape.primaryStations=p.length;
+      const extra=[];
+      for(let y=8; y<h-7; y+=3)for(let x=8; x<w-7; x+=3){
+        if(inside[y*w+x]<1.5)continue;
+        extra.push({x:x+.31+random()*.38,y:y+.31+random()*.38,phase:random(),scale:.65+random()*.65,pick:random()});
+      }
+      extra.sort((a,b)=>a.pick-b.pick);
+      shape.points=p.concat(extra);
       const outside=FireDrawing.distanceField(Uint8Array.from(mask,x=>1-x),w,h,false);
       shape.signed=Float32Array.from(mask,(m,i)=>m?inside[i]-.5:.5-outside[i]);
       shape.waveX=new Float32Array(mask.length);shape.waveY=new Float32Array(mask.length);
@@ -140,7 +148,14 @@ window.FireWhatIfEffects=(()=>{
     ctx.restore();
   }
 
-  function rainFrame(ctx,s,p,time,intensity,quiet,box){
+  // Preserve the established 0.8 in density; thinner presets keep a subset
+  // of the same ground stations. 1 in adds stations without speeding up drops.
+  const rainDensity=[0,.26,.47,.68,.91,1.12];
+  function rainDensityAt(inches){
+    const x=5*clamp(inches),i=Math.floor(x);
+    return rainDensity[i]+(x-i)*((rainDensity[i+1]??rainDensity[i])-rainDensity[i]);
+  }
+  function rainFrame(ctx,s,p,time,intensity,box){
     const phase=TAU*(time%5.2)/5.2;
     if(Math.abs(s.last-time)>=.032){
       s.last=time;
@@ -156,14 +171,16 @@ window.FireWhatIfEffects=(()=>{
     }
     drawAreaTile(ctx,s,p);
     const areaPx=s.mask.length*p.scale*p.scale;
-    const count=Math.min(s.points.length,areaPx<300?4:Math.round(clamp(areaPx/420,9,box.width<650?140:290))*(.55+intensity*.45));
+    const originalStations=areaPx<300?4:Math.ceil(.91*Math.round(clamp(areaPx/420,9,box.width<650?140:290)));
+    const reference=Math.min(s.primaryStations,originalStations);
+    const count=Math.min(s.points.length,Math.round(reference*rainDensityAt(intensity)/.91));
     const height=clamp(14+p.scale*2.6,16,37);
     ctx.lineCap='round';
     for(let i=0;i<count;i++){
       const q=s.points[i],[gx,gy]=p.at(q.x,q.y);
       if(gx< -12||gx>box.width+height||gy< -6||gy>box.height+height)continue;
       const phase=(q.phase+time*(.94+q.scale*.34))%1;
-      const fall=.72,opacity=(.63+.20*intensity)*(quiet?.64:1);
+      const fall=.72,opacity=.63+.20*intensity;
       if(phase<fall){
         const t=phase/fall,z=height*q.scale*(1-t*.9-.10*t*t),x=gx-z*.49,y=gy-z;
         const len=Math.min(z*.68+3,6+q.scale*4);
@@ -189,7 +206,7 @@ window.FireWhatIfEffects=(()=>{
   }
 
   const fireFringe=(x,y)=>.023*Math.sin(.63*x+.47*y)+.016*Math.cos(.54*x-.39*y);
-  function burnFrame(ctx,s,p,time,quiet,reduced,box){
+  function burnFrame(ctx,s,p,time,reduced,box){
     const loop=time%7.2,progress=reduced?.58:-.055+1.20*clamp(loop/6.2);
     const fade=reduced?1:1-smooth(6.05,6.85,loop);
     if(Math.abs(s.last-time)>=.032){
@@ -211,7 +228,7 @@ window.FireWhatIfEffects=(()=>{
     drawAreaTile(ctx,s,p);
     ctx.lineCap='round';ctx.lineJoin='round';
     ctx.save();ctx.transform(p.xx,p.xy,p.yx,p.yy,p.x,p.y);
-    ctx.strokeStyle=quiet?'rgba(107,22,35,.84)':'#701a24';ctx.lineWidth=clamp(1.7/Math.max(.01,p.scale),.10,6);ctx.stroke(s.boundary);ctx.restore();
+    ctx.strokeStyle='#701a24';ctx.lineWidth=clamp(1.7/Math.max(.01,p.scale),.10,6);ctx.stroke(s.boundary);ctx.restore();
     if(fade<=0)return;
     for(let j=0;j<Math.min(s.sparks.length,box.width<650?145:290);j++){
       const q=s.sparks[j];
@@ -223,7 +240,7 @@ window.FireWhatIfEffects=(()=>{
       const strength=smooth(-.014,.021,age)*(1-smooth(.044,.085,age));
       const flicker=.71+.29*Math.sin(time*13+q.phase*TAU);
       const size=q.scale*clamp(5+p.scale*.9,6,12)*strength*flicker;
-      ctx.globalAlpha=fade*strength*(quiet?.78:.96);
+      ctx.globalAlpha=fade*strength*.96;
       ctx.fillStyle='#e6530b';ctx.beginPath();ctx.moveTo(x-size*.5,y+.7);
       ctx.quadraticCurveTo(x-size*.7,y-size*.34,x-size*.03,y-size*.74);
       ctx.quadraticCurveTo(x+size*.27,y-size*.51,x+size*.32,y-size);
@@ -235,19 +252,22 @@ window.FireWhatIfEffects=(()=>{
     ctx.globalAlpha=1;
   }
 
-  function cloudRibbon(ctx,arm,extent,phase,turn,body,width,fill,alpha){
-    const outer=[],inner=[];
-    for(let j=0;j<=30;j++){
-      const t=j/30;
-      const r=.15+extent*t+.028*Math.sin(8*t+phase+arm)*Math.sin(Math.PI*t);
-      const a=turn+arm+2.83*t+.21*Math.sin(5.8*t-phase+arm)+.07*Math.sin(t*15+phase);
-      const w=width*Math.pow(Math.sin(Math.PI*t),.66)*(1+.26*Math.sin(t*19-2*phase+arm)+.12*Math.cos(t*34+phase));
-      const x=Math.cos(a),y=Math.sin(a)*body;
-      outer.push([(r+w)*x,(r+w)*y]);inner.push([(r-w)*x,(r-w)*y]);
-    }
-    ctx.globalAlpha=alpha;ctx.fillStyle=fill;ctx.beginPath();ctx.moveTo(...outer[0]);
-    for(const p of [...outer.slice(1),...inner.reverse()])ctx.lineTo(...p);
-    ctx.closePath();ctx.fill();
+  const cloudRandom=rng(39137),foam=['#eaf6ff','#d2e9fa','#a9cce5','#7699c3'];
+  // Permanent inner puffs define the three spiral arms. Independently seeded
+  // outer stations trade puffs at their zero-radius frame, with no flicker.
+  const armPuffs=Array.from({length:300},(_,i)=>{
+    const r=.20+.76*Math.pow(cloudRandom(),1.19);
+    return {r,angle:i%3*TAU/3-3.20*r+(cloudRandom()-.5)*(.28+.48*r),
+      size:(.019+.051*cloudRandom())*(1.22-r*.62),pale:cloudRandom(),phase:cloudRandom()*TAU};
+  }).sort((a,b)=>b.r-a.r);
+  const spray=Array.from({length:194},(_,i)=>({i,phase:cloudRandom(),period:1.1+cloudRandom()*2.9}));
+  function puff(ctx,x,y,radius){
+    ctx.beginPath();ctx.arc(x,y,radius,0,TAU);ctx.fill();
+  }
+  function cloudGlow(ctx,inner,outer,stops){
+    const fill=ctx.createRadialGradient(0,0,inner,0,0,outer);
+    for(const [offset,color] of stops)fill.addColorStop(offset,color);
+    ctx.fillStyle=fill;ctx.fillRect(-outer,-outer,2*outer,2*outer);
   }
   function cycloneFrame(ctx,map,event,time,quiet,reduced){
     const travel=reduced?.48:(time%13)/13,t=clamp((travel-.025)/.91);
@@ -255,32 +275,47 @@ window.FireWhatIfEffects=(()=>{
     const clock=event.publicTrackClock||12,h=(event.validHours||0)+clock*(event.track.length-1)*t;
     const sw=FireCounterfactual.trackCenter(event,h);
     if(sw.offTrack||alpha<=.01)return;
-    const center=map.project([sw.lon,sw.lat]),offset=(74+sw.vmax*1.15)/(111.32*Math.max(.15,Math.cos(sw.lat*Math.PI/180)));
+    const center=map.project([sw.lon,sw.lat]),offset=(81+sw.vmax*1.1)/(111.32*Math.max(.15,Math.cos(sw.lat*Math.PI/180)));
     const east=map.project([sw.lon+offset,sw.lat]);
-    const R=clamp(Math.hypot(center.x-east.x,center.y-east.y),33+sw.vmax*.32,92+sw.vmax*.56);
-    const phase=TAU*(time%13)/13,turn=-TAU*(time%9.5)/9.5;
-    const scale=alpha*(quiet?.61:.88)*(.53+.47*smooth(20,69,sw.vmax));
-    ctx.save();ctx.translate(center.x,center.y);ctx.scale(R,R);ctx.rotate(-.13);
-    for(let j=0;j<3;j++){
-      const arm=j*TAU/3+.15*j,extent=.73+.13*Math.sin(phase*2+arm),width=.105+.025*Math.cos(phase*2+arm);
-      cloudRibbon(ctx,arm,extent,phase,turn,.83,width*1.82,'#9dbdd4',scale*.21);
-      cloudRibbon(ctx,arm,extent*.96,phase,turn,.83,width*1.35,'#c5dcea',scale*.43);
-      cloudRibbon(ctx,arm,extent*.85,phase,turn,.83,width*.89,'#eff8fa',scale*.60);
-      for(let k=0;k<5;k++){
-        const v=.27+k*.137+.032*Math.sin(phase+k+arm),r=.16+extent*v;
-        const a=turn+arm+2.83*v+.21*Math.sin(5.8*v-phase+arm)+.07*Math.sin(v*15+phase);
-        const bloom=smooth(-.61,.94,Math.sin(v*24-2*phase+arm));
-        ctx.globalAlpha=scale*bloom*.62;ctx.fillStyle=k<3?'#f9fcfb':'#d7ecf4';
-        ctx.beginPath();ctx.ellipse(Math.cos(a)*r,Math.sin(a)*r*.83,(.075+bloom*.074)*(1-v*.3),.038+bloom*.045,a+1.72,0,TAU);ctx.fill();
-      }
+    const R=clamp(Math.hypot(center.x-east.x,center.y-east.y),35+sw.vmax*.28,94+sw.vmax*.57);
+    const turn=-TAU*(time%10)/10,scale=alpha*(quiet?.81:1)*(.74+.26*smooth(20,69,sw.vmax));
+    ctx.save();ctx.translate(center.x,center.y);ctx.scale(R,R);
+    ctx.globalAlpha=scale;
+    cloudGlow(ctx,0,1.08,[[0,'rgba(79,126,170,.54)'],[.50,'rgba(88,134,177,.34)'],[1,'rgba(88,134,177,0)']]);
+    for(const q of spray){
+      const timeAt=time/q.period+q.phase,cycle=Math.floor(timeAt),life=timeAt-cycle;
+      const pulse=smooth(0,.20,life)*(1-smooth(.30,1,life));
+      if(pulse<.02)continue;
+      const pick=rng((q.i+1)*32771+(cycle+1)*65537);
+      const r=.61+.52*Math.sqrt(pick()),a=turn+(q.i%3)*TAU/3-2.8*r+(pick()-.5)*1.55;
+      const radius=(.011+.038*pick())*pulse;
+      ctx.fillStyle=foam[Math.min(3,Math.floor(pick()*4))];ctx.globalAlpha=scale*(.24+.47*pick())*pulse;
+      puff(ctx,r*Math.cos(a),r*Math.sin(a),radius);
     }
-    // Curved inner eyewall stays open in the middle. Its arc lengths and
-    // opacity change independently of the feeder-band rotation.
-    for(let i=0;i<2;i++){
-      const start=turn+i*Math.PI+.28*Math.sin(phase+i),end=start+1.95+.44*Math.cos(phase*2+i);
-      ctx.globalAlpha=scale*(.56+.19*Math.sin(phase+i*Math.PI));ctx.strokeStyle='#f6fbfc';ctx.lineWidth=.075;
-      ctx.lineCap='round';ctx.beginPath();ctx.ellipse(0,0,.182,.145,0,start,end);ctx.stroke();
+    for(const q of armPuffs){
+      const a=turn+q.angle+.047*Math.sin(time*1.55+q.phase);
+      const d=q.r*(1+.034*Math.cos(time*1.2+q.phase));
+      const light=(.44+.56*(1-q.r))*(.68+.32*q.pale);
+      ctx.fillStyle=foam[Math.min(3,Math.floor((q.r*.76+q.pale*.28)*3.8))];
+      ctx.globalAlpha=scale*light;
+      puff(ctx,d*Math.cos(a),d*Math.sin(a),q.size*(.93+.07*Math.cos(time*1.87+q.phase)));
     }
+    // Overlapping bright puffs form the curled cloud walls, with tapered
+    // ends fading into the loose outer particles.
+    for(let arm=0;arm<3;arm++)for(let j=34;j>=0;j--){
+      const t=j/34,offset=arm*TAU/3,phase=time*1.25+offset;
+      const d=.25+(.626+.039*Math.sin(phase))*t;
+      const a=turn+offset-3.20*d+.078*Math.sin(t*5+phase);
+      const taper=1-smooth(.55,1,t),size=.021+.042*taper+.014*Math.sin(j*2.38+arm)**2;
+      ctx.globalAlpha=scale*(.17+.63*taper);
+      ctx.fillStyle=j%4===0?'#c9e1f2':'#e8f5fc';
+      puff(ctx,d*Math.cos(a),d*Math.sin(a),size);
+    }
+    // The compact white core and blue eye give the particle field a readable
+    // low-zoom silhouette. The map stays visible outside the feathered core.
+    ctx.globalAlpha=scale;
+    cloudGlow(ctx,0,.54,[[0,'#769fc2'],[.09,'#b5d4e9'],[.19,'#f4faff'],
+      [.39,'#ffffff'],[.63,'rgba(247,252,255,.93)'],[.82,'rgba(234,246,255,.60)'],[1,'rgba(234,246,255,0)']]);
     ctx.restore();
   }
 
@@ -305,10 +340,14 @@ window.FireWhatIfEffects=(()=>{
       if(!this.shape&&type!=='hurricane')this.canvas.hidden=true;
     }
     restart(){this.started=performance.now();this.staticKey=null;if(this.shape)this.shape.last=-Infinity;}
-    draw(now,{reference=false,result=false,drawing=false}={}){
-      const type=this.event?.type,visible=!!(this.shape||type==='hurricane')&&!reference&&!drawing;
-      this.canvas.hidden=!visible;
-      if(!visible){this.staticKey=null;return;}
+    draw(now,{reference=false,result=false,simulating=false,drawing=false}={}){
+      const type=this.event?.type;
+      const visible=!drawing&&(type==='hurricane'?!reference:!!this.shape&&!result&&!simulating);
+      if(!visible){
+        if(!this.canvas.hidden){this.ctx.setTransform(1,0,0,1,0,0);this.ctx.clearRect(0,0,this.canvas.width,this.canvas.height);}
+        this.canvas.hidden=true;this.staticKey=null;return;
+      }
+      this.canvas.hidden=false;
       const box=this.map.getContainer(),ratio=Math.min(devicePixelRatio,2),w=box.clientWidth,h=box.clientHeight;
       if(this.canvas.width!==Math.round(w*ratio)||this.canvas.height!==Math.round(h*ratio)){
         this.canvas.width=Math.round(w*ratio);this.canvas.height=Math.round(h*ratio);
@@ -327,9 +366,9 @@ window.FireWhatIfEffects=(()=>{
       if(type==='hurricane'){cycloneFrame(this.ctx,this.map,this.event,time,quiet,reduced);return;}
       const p=areaProjection(this.map,this.shape);
       if(p.scale<=0)return;
-      this.ctx.save();this.ctx.globalAlpha=quiet?.65:1;
-      if(type==='heavy_rain')rainFrame(this.ctx,this.shape,p,time,clamp(this.event.rainIn),quiet,{width:w,height:h});
-      else burnFrame(this.ctx,this.shape,p,time,quiet,reduced,{width:w,height:h});
+      this.ctx.save();
+      if(type==='heavy_rain')rainFrame(this.ctx,this.shape,p,time,clamp(this.event.rainIn),{width:w,height:h});
+      else burnFrame(this.ctx,this.shape,p,time,reduced,{width:w,height:h});
       this.ctx.restore();
     }
     close(){this.canvas.remove();}

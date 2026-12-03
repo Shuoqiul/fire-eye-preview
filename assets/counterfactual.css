@@ -27,8 +27,7 @@
 
 .cf-event-btn{font-size:11px;min-height:42px}.cf-preset{font-size:11px}.cf-field{font-size:10px}.cf-hint,.cf-result-note,.cf-status{font-size:10px}.cf-chart{margin-top:10px}.cf-head{min-height:88px}
 
-.cf-cyclone-marker{width:21px;height:21px;filter:drop-shadow(0 0 1px #fff);z-index:1}.cf-cyclone-spin{width:100%;height:100%}
-.cf-intensity-legend{display:grid;grid-template-columns:1fr 1fr;gap:5px;font-size:9px;margin-top:8px}.cf-intensity-legend span:before{content:'●';color:var(--storm-color);margin-right:5px}
+.cf-intensity-legend{display:flex;flex-wrap:wrap;gap:5px 8px;font-size:9px;margin-top:8px}.cf-intensity-legend span{white-space:nowrap}.cf-intensity-legend span:before{content:'';display:inline-block;width:7px;height:7px;background:var(--storm-color);border:1px solid #304962;border-radius:50%;vertical-align:-1px;margin-right:3px}
 .cf-wind-animation,.cf-weather-effects{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}.cf-wind-animation[hidden],.cf-weather-effects[hidden]{display:none}.cf-brush-canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair;z-index:8;opacity:.7}
 .cf-brush-tools{position:fixed;z-index:15;bottom:16px;left:50%;transform:translateX(-50%);padding:12px;max-width:calc(100vw - 24px);display:flex;gap:8px;flex-wrap:wrap}.cf-brush-tools p{flex-basis:100%;font-size:11px}.cf-brush-tools button{border:1px solid var(--line);border-radius:5px;padding:8px 12px;background:#f3f7f3}.cf-brush-tools button[aria-pressed=true]{background:var(--green);color:white}.cf-brush-sizes{display:flex;gap:15px;flex-basis:100%}.cf-brush-sizes label{display:flex;gap:5px;align-items:center}.cf-brush-sizes input{width:95px}
 
